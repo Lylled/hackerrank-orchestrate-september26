@@ -1,9 +1,9 @@
 """Pydantic models for input rows and output rows."""
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, WithJsonSchema, field_validator
 
 OUTPUT_COLUMNS = [
     "request_id",
@@ -128,6 +128,40 @@ class ExchangeRate(InputRow):
     from_currency: str
     to_currency: str
     rate: Decimal
+
+
+# Structured outputs reject the look-ahead regex Pydantic emits for Decimal, so model-facing
+# amounts are advertised as plain JSON numbers and still parsed into Decimal.
+ModelDecimal = Annotated[Decimal, WithJsonSchema({"type": "number"})]
+
+
+class EvidenceFact(BaseModel):
+    """One financial fact the model read from a message. Code decides whether and how it applies."""
+    change_type: Literal["amount_change", "date_change", "cancellation", "settled_confirmation", "not_yet_received",
+                         "new_recurring_expense", "new_income_confirmed", "income_ended", "information_only"]
+    subject_category: str | None
+    counterparty: str | None
+    event_id: str | None
+    new_amount: ModelDecimal | None
+    percent_change: ModelDecimal | None
+    currency: str | None
+    effective_date: date | None
+    is_unverified_claim: bool
+    requests_payment_from_user: bool
+    confidence: Literal["high", "low"]
+
+
+class ImageFact(BaseModel):
+    """What the model read from a bill, receipt or screenshot."""
+    total_amount: ModelDecimal | None
+    currency: str | None
+    document_date: date | None
+    due_date: date | None
+    amount_after_due_date: ModelDecimal | None
+    balance_due: ModelDecimal | None
+    document_type: str
+    legible: bool
+    visible_text: str
 
 
 class OutputRow(BaseModel):
