@@ -45,7 +45,7 @@ Defaults the plan uses. Each one is recorded in DECISIONS.md as decided, or mark
   - The "recent window" for C1 and B1 is the 90 days before `request_date`.
 - **OD-3 Amounts:** `amount_safe_to_pay` is rounded down to 0.01. Output numbers are written without decimals when whole (`25256`), otherwise with 2 decimals (`23.50`, `15952906.67`), matching the samples.
 - **OD-4 Scheduled credits:** a `scheduled` credit counts on its `settlement_date` as confirmed income, the same as salary.
-- **OD-5 Working overnight:** if implementation hits a design choice this plan doesn't settle, the executor picks the most literal or most conservative reading of the spec. It records the choice as `PROVISIONAL` in DECISIONS.md and lists it in the morning summary. It does not stop.
+- **OD-5 Unsettled choices during the overnight build (owner's rule):** small choices whose answer is clear from the spec, data and decisions: decide, record as `PROVISIONAL` in DECISIONS.md and list them for the owner in the morning. Big choices that would greatly affect the output, or would be hard to change later: stop and wait for the owner. Security questions: always take the safest option.
 
 ## File structure
 
