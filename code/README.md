@@ -1,0 +1,129 @@
+# Buy or Wait? — solution
+
+A financial decision agent for every row of `dataset/requests.csv`. Deterministic Python makes
+every decision. The model (Claude Opus 5.5) only reads messages and images and returns
+schema-bound facts, which the code then checks and applies.
+
+## Setup
+
+- Python 3.12 or newer (the code uses PEP 695 generics).
+- From the repository root:
+
+```bash
+pip install -r requirements.txt
+```
+
+  Dependencies: `anthropic` (Claude API SDK), `pydantic` (schemas and validation), `pytest` (tests).
+- Environment variable (see `.env.example`). It is read from the environment only and never logged:
+  - `BUYORWAIT_ANTHROPIC_API_KEY`: Anthropic API key used for message and image extraction.
+
+## Run
+
+```bash
+python code/main.py
+```
+
+This reads `dataset/` and writes `output.csv` in the repository root. Each run also creates
+`runs/<timestamp>-run/` with:
+- `llm_calls.jsonl`: one line per model call (model, tokens, request without image data, response);
+- `review.csv`: rows and evidence that need a human look, each with its reason.
+
+Options:
+- `--data-dir DIR`: a folder with the same layout as `dataset/`.
+- `--output FILE`
+- `--requests-file NAME` (default `requests.csv`)
+- `--no-model`: skip message and image extraction; a blank amount then stays unconfirmed.
+
+Model responses are cached in `.cache/llm/` by a hash of model, prompt and content, so a re-run
+reproduces the recorded facts instead of asking the model again.
+
+Input files used: `financial_profiles.csv`, `financial_events.csv`, `exchange_rates.csv`,
+`requests.csv`, `request_payment_options.csv`, `messages.csv`, `images.csv` and `media/images/*.png`.
+`sample_requests.csv` is used only by the evaluation.
+
+## Evaluation and usage report
+
+```bash
+python code/evaluation/main.py --split dev
+python code/evaluation/main.py --split heldout
+python code/evaluation/main.py --split edge
+python code/evaluation/usage_report.py runs/<timestamp>-run
+cd code && python -m pytest -q
+```
+
+- `dev` / `heldout` split the 25 public samples; the held-out ids are in `evaluation/heldout_samples.txt`.
+- `edge` runs the synthetic cases in `code/tests/fixtures/`.
+- The runner scores every output field and checks that each amount and date in the explanation
+  appears in the row or the request. It prints the difference from the previous report of the same split.
+- `usage_report.py` writes `code/evaluation/usage_report.md` from a run's call log.
+
+## Architecture
+
+Every request follows the same path, in `buyorwait/pipeline.py`:
+
+1. **Load and validate** (`data_loading.py`, `schemas.py`): Pydantic models for every input row.
+   Duplicate ids stop the run; an invalid row is set aside, written to the review file, and does
+   not stop the run.
+2. **Cash items** (`cash_state.py`): event rows that still move money from `request_date` on.
+   - Settled history is already in the balance.
+   - Pending debits are reserved on `request_date`.
+   - Pending credits, failed and cancelled rows, unrealized values and duplicates are ignored.
+   - Scheduled rows count on their settlement date.
+   - Foreign amounts are converted at the dated rate (`money.py`).
+   - A blank amount or a missing rate becomes an *unknown amount*, never zero.
+3. **Recurrence** (`recurrence.py`): weekly, fortnightly or monthly series, found per category
+   first, then per description.
+   - A series needs 3 occurrences (salary 2) and must be active within 1.5 cadences.
+   - Projected debits use the highest recent amount; salary uses the lowest.
+   - Only salary is projected as future income.
+4. **Evidence** (`evidence_extraction.py`, `evidence_application.py`):
+   - A deterministic gate (`safety_gate.py`, English and Indonesian injection patterns) runs before
+     any model call.
+   - The model returns one `EvidenceFact` or `ImageFact` per item (structured JSON output,
+     validated, up to 2 schema retries). The request text and the profile are never sent.
+   - Image text is gated after the call; if it trips the gate, the whole fact is discarded.
+   - Code applies the facts oldest first, so a newer record wins. Cancellations, amendments,
+     percentage changes, pay-day moves, ended income and confirmed new income are supported.
+   - A fact that would add money applies only if it is high-confidence, not an unverified claim
+     and not asking the user for money.
+   - Images fill blank amounts, using the late amount when the payment date is after the printed
+     due date.
+   - Messages sent after `request_date` are ignored.
+5. **Forecast** (`forecast.py`): daily balances over 90 days (`request_date` to day 89),
+   credits before debits within a day.
+   - `amount_safe_to_pay` is the lowest headroom above the minimum, floored to the cent and capped
+     at the request.
+   - `earliest_date_for_full_payment` is the first day the full amount keeps every later balance
+     above the minimum.
+6. **Plans** (`plans.py`): candidates are full payment today, wait, partial payment (two payments,
+   per the spec) and each supplied installment option.
+   - Eligibility follows the user's methods and `max_installment_months`.
+   - Safe plans are ranked by the spec's six keys.
+   - If nothing is safe, plans that need spending changes are tried: up to three `stop` /
+     `reduce_to` changes on flexible, non-protected series in categories the user allows.
+   - Otherwise the result is `not_affordable` / `not_recommended`.
+7. **Explain and write** (`explanations.py`, `output_writing.py`):
+   - Explanations come from templates that use only numbers from the row and the request.
+   - Before writing, the code checks the row count, ids, allowed labels, the amount bound and the
+     plan format, and neutralises cells that could be read as spreadsheet formulas.
+   - If an unknown amount falls inside the window, the row falls back to `0` / `not_affordable` /
+     `not_recommended`, the explanation names the item, and a review entry is written.
+
+## Design decisions
+
+The full log, with measured results, is in `DECISIONS.md` at the repository root. In short:
+- The model describes and the code decides.
+- Money is `Decimal` throughout.
+- When records conflict, the safer interpretation wins.
+- The final output comes from one recorded run, and responses are cached because sampling is not
+  deterministic.
+
+## Known limitations
+
+- Cadences other than weekly, fortnightly and monthly (for example groceries every ~10 days) are
+  not detected, so that spending is not reserved.
+- Projected amounts (highest recent debit, lowest recent salary) are a conservative approximation.
+  They rarely match the samples' exact `amount_safe_to_pay`.
+- Variable income other than salary is never projected.
+- A stated income total that covers several pay series is placed on the latest pay day; which
+  income ended is not identified.

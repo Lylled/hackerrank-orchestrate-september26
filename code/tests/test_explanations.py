@@ -58,3 +58,21 @@ def test_explanation_consistency_detects_wrong_amount():
     assert explanation_matches_fields(bad, row, context) == ["amount 26000 not in output fields"]
     bad_date = row.decision_explanation.replace("25 March", "26 March")
     assert explanation_matches_fields(bad_date, row, context) == ["date 2026-03-26 not in output fields"]
+
+
+def test_not_affordable_names_method_preference_when_full_payment_would_be_safe():
+    prof = b0_profile(payment_methods_user_will_consider=["installments"], max_installment_months=6)
+    d, req, prof = _decision(prof)
+    assert d.recommended_payment_method == "not_recommended"
+    assert explain(d, req, prof) == (
+        "Do not make this payment by 10 April 2026. Paying ZAR 25,000 in full would be safe from 25 March 2026, "
+        "but full payment is not among the methods you will consider, and none of the options you accept "
+        "keeps the ZAR 10,000 minimum protected.")
+
+
+def test_not_affordable_names_late_safe_date():
+    d, req, prof = _decision(request=b0_request(desired_completion_date=date(2026, 3, 20)))
+    assert explain(d, req, prof) == (
+        "Do not make this payment by 20 March 2026. Paying ZAR 25,000 in full only becomes safe on "
+        "25 March 2026, after this deadline, and none of the available options keeps the ZAR 10,000 "
+        "minimum protected.")

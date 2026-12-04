@@ -57,12 +57,28 @@ def explain(decision: Decision, request: Request, profile: Profile) -> str:
     ccy = profile.home_currency
     minimum = _money(ccy, profile.minimum_balance_to_keep)
     if decision.plan is None:
-        return (f"Do not make this payment by {display_date(request.desired_completion_date)}. "
-                f"None of the available options keeps the {minimum} minimum protected.")
+        return _not_recommended_text(decision, request, ccy, minimum)
     sentence = _plan_sentence(decision, request, ccy, minimum)
     if decision.plan.changes:
         return f"{_changes_clause(decision, ccy)}, then {_lower_first(sentence)}"
     return sentence
+
+
+def _not_recommended_text(decision: Decision, request: Request, ccy: str, minimum: str) -> str:
+    """Names the reason: no safe date at all, a safe date after the deadline, or a safe date that only a
+    method the user will not consider (full payment) could use."""
+    deadline = request.desired_completion_date
+    opening = f"Do not make this payment by {display_date(deadline)}."
+    earliest = decision.earliest_date_for_full_payment
+    full = _money(ccy, request.requested_amount)
+    if earliest is None:
+        return f"{opening} None of the available options keeps the {minimum} minimum protected."
+    if earliest > deadline:
+        return (f"{opening} Paying {full} in full only becomes safe on {display_date(earliest)}, after this "
+                f"deadline, and none of the available options keeps the {minimum} minimum protected.")
+    return (f"{opening} Paying {full} in full would be safe from {display_date(earliest)}, but full payment "
+            f"is not among the methods you will consider, and none of the options you accept keeps the "
+            f"{minimum} minimum protected.")
 
 
 def explain_unconfirmed(description: str, due: date | None) -> str:
