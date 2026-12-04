@@ -1,0 +1,29 @@
+"""Constants used by the agent. Each value states why it has that value."""
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DATA_DIR = REPO_ROOT / "dataset"  # AGENTS.md 6.4: read the provided files from dataset/
+DEFAULT_OUTPUT = REPO_ROOT / "output.csv"  # submission file name required by the spec
+CACHE_DIR = REPO_ROOT / ".cache" / "llm"  # generated files kept apart from source
+RUNS_DIR = REPO_ROOT / "runs"  # per-run call log, review file and eval reports
+
+FORECAST_DAYS = 90  # spec: "Forecast the user's balance for the next 90 days"
+
+# OD-2 recurrence parameters (general cadences, not tuned to samples)
+CADENCE_DAYS = {"weekly": 7, "fortnightly": 14, "monthly": 30}  # common billing and pay cycles
+GAP_TOLERANCE_DAYS = {"weekly": 2, "fortnightly": 2, "monthly": 3}  # weekends and month-length drift
+MIN_OCCURRENCES_EXPENSE = 3  # two gaps are needed to call a pattern regular
+MIN_OCCURRENCES_SALARY = 2  # salary: one gap plus the employer source; still history-supported
+ACTIVE_WITHIN_CADENCES = 1.5  # a series that skipped more than one cycle is treated as ended
+RECENT_WINDOW_DAYS = 90  # C1/B1 "recent": the same length as the forecast window
+
+MAX_SPENDING_CHANGES = 3  # spec: up to three changes
+
+# LLM settings
+MODEL = "claude-opus-5-5"  # DECISIONS.md: provider and model decision
+API_KEY_ENV = "BUYORWAIT_ANTHROPIC_API_KEY"  # secrets come from the environment only
+MAX_OUTPUT_TOKENS = 1024  # extraction records are small JSON objects
+API_RETRIES = 3  # transient API errors
+API_TIMEOUT_SECONDS = 60
+SCHEMA_RETRIES = 2  # guidelines: retry invalid output at most twice with the error
+MAX_EVIDENCE_CHARS = 4000  # T6: longer free text is not sent to the model

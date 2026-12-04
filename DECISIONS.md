@@ -78,3 +78,8 @@
 - What: plan docs/superpowers/plans/2026-12-04-buy-or-wait.md. OD-1 spending changes: fewest changes, then least total reduction, then lowest event ids; reduce_to uses `minimum_allowed_amount`; changes reference the series' latest event. OD-2 recurrence: weekly/fortnightly/monthly, tolerance ±2/±3 days, min 3 occurrences (salary 2), active if last occurrence within 1.5 cadences, recent window 90 days. OD-3 amount_safe_to_pay floored to 0.01; whole numbers without decimals, others 2 decimals. OD-4 scheduled credits count on settlement_date. OD-5 (owner's wording): small clear choices are made and listed as PROVISIONAL for morning review; big or hard-to-reverse choices stop the build until the owner returns; security questions take the safest option.
 - Why: OD-5 set by the owner; OD-1..OD-4 proposed in the plan, owner commented only on OD-5, treated as accepted unless the owner changes them at the start of the build session.
 - Result: n/a.
+
+## 2026-12-04 — OD-1..OD-4 confirmed by the owner
+- What: at the start of the build session the owner confirmed OD-1..OD-4 as written in the plan, real API calls overnight (including the full run), self-review at the end of the build followed by an owner-run /egm-lite review, and pushing after every task.
+- Why: owner's answer "All fine" to the pre-build questions.
+- Result: n/a.

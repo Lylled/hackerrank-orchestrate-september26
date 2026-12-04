@@ -1,7 +1,7 @@
 # Edge-case test plan
 
 Owner-approved expected results (2026-12-04). Each case traces to a DECISIONS.md entry.
-Fixtures live in `tests/fixtures/<case>/` with the same CSV layout as `dataset/`; the
+Fixtures live in `code/tests/fixtures/<case>/` with the same CSV layout as `dataset/`; the
 program reads a data folder argument that defaults to `dataset/`.
 
 Levels: **U** = unit test (no model call), **P** = full pipeline run on the fixture
