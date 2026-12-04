@@ -60,3 +60,28 @@ def test_pending_unconfirmed_bill_cites_its_own_due_date(tmp_path):
     run(data, out, use_model=False, run_dir=tmp_path / "run")
     explanation = _rows(out)[0]["decision_explanation"]
     assert "14 March 2026" in explanation and "10 March 2026" not in explanation
+
+
+def test_model_run_without_api_key_fails_before_writing(tmp_path, monkeypatch):
+    import pytest
+    from buyorwait import config
+    monkeypatch.delenv(config.API_KEY_ENV, raising=False)
+    out = tmp_path / "output.csv"
+    with pytest.raises(RuntimeError, match=config.API_KEY_ENV):
+        run(B0, out, use_model=True, run_dir=tmp_path / "run")
+    assert not out.exists()
+
+
+def test_one_failing_extraction_does_not_break_the_run(tmp_path):
+    from buyorwait.data_loading import load_dataset
+    from buyorwait.pipeline import extract_all
+
+    class Exploding:
+        def extract(self, *args, **kwargs):
+            raise OSError("unreadable")
+
+    data = _copy_b0(tmp_path)
+    with (data / "messages.csv").open("a", encoding="utf-8") as handle:
+        handle.write("message_x,user_b0,request_b0,,2026-03-05T09:00:00Z,bank,Statement ready.\n")
+    ds = load_dataset(data, "requests.csv")
+    assert extract_all(ds, ds.requests, Exploding()) == {"message_x": None}

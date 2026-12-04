@@ -1,5 +1,6 @@
 """Per-request orchestration: load -> forecast -> decide -> explain -> validate -> write.
 One bad request never breaks the run: it gets a fallback row and a review entry."""
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -73,9 +74,14 @@ def extract_all(ds: Dataset, requests: list[Request], client: LlmClient) -> dict
 
     def extract(item: Evidence):
         events = ds.events_by_id(item.user_id)
-        if isinstance(item, Message):
-            return extract_message(item, candidate_events(item, events), client, _category_context(ds, item.user_id))
-        return extract_image(item, events.get(item.related_event_id or ""), client, ds.data_dir / "media" / "images")
+        try:
+            if isinstance(item, Message):
+                return extract_message(item, candidate_events(item, events), client,
+                                       _category_context(ds, item.user_id))
+            return extract_image(item, events.get(item.related_event_id or ""), client,
+                                 ds.data_dir / "media" / "images")
+        except Exception:  # one unreadable item must not stop the run; it is reported as unusable
+            return None
 
     with ThreadPoolExecutor(max_workers=config.EXTRACTION_WORKERS) as pool:
         results = list(pool.map(extract, wanted.values()))
@@ -120,6 +126,9 @@ def decide_request(ds: Dataset, request: Request, review: list[ReviewEntry],
 
 def run(data_dir: Path, output: Path, requests_file: str = "requests.csv", use_model: bool = True,
         only_ids: set[str] | None = None, run_dir: Path | None = None) -> RunResult:
+    if use_model and not os.environ.get(config.API_KEY_ENV):
+        # Fail loudly: without the key every message and image would silently be dropped.
+        raise RuntimeError(f"{config.API_KEY_ENV} is not set; set it or run with --no-model")
     ds = load_dataset(data_dir, requests_file)
     run_dir = run_dir or new_run_dir()
     review = [ReviewEntry(None, f"{b.file}:{b.line}", f"invalid_input_row:{b.reason}") for b in ds.bad_rows]
