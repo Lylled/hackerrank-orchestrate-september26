@@ -34,6 +34,13 @@ class Series:
     flexibility: str
     minimum_allowed_amount: Decimal | None
     home_amounts: dict[str, Decimal] = field(default_factory=dict)  # event_id -> amount in home currency
+    # Set only by evidence_application: amended amounts (effective date, unsigned home amount) and an end date.
+    amount_changes: list[tuple[date, Decimal]] = field(default_factory=list)
+    ends_on: date | None = None
+
+    def amount_on(self, on: date, base: Decimal) -> Decimal:
+        applicable = [amount for since, amount in sorted(self.amount_changes) if since <= on]
+        return applicable[-1] if applicable else base
 
     @property
     def category(self) -> str:
@@ -182,7 +189,7 @@ def projected_amount(series: Series, request_date: date) -> Decimal | None:
     return min(amounts) if series.is_credit else max(amounts)
 
 
-def _add_months(anchor: date, months: int) -> date:
+def add_months(anchor: date, months: int) -> date:
     index = anchor.month - 1 + months
     year, month = anchor.year + index // 12, index % 12 + 1
     return date(year, month, min(anchor.day, monthrange(year, month)[1]))
@@ -194,7 +201,7 @@ def _occurrences(series: Series, start: date, end: date) -> list[date]:
         k = 1
         while True:
             if series.cadence == "monthly":
-                d = _add_months(anchor, k)
+                d = add_months(anchor, k)
             else:
                 d = anchor + timedelta(days=config.CADENCE_DAYS[series.cadence] * k)
             if d > end:
@@ -229,10 +236,10 @@ def project(series: Series, request_date: date, horizon_days: int, existing: lis
     start = request_date + timedelta(days=1) if series.is_credit else request_date
     sign = Decimal(1) if series.is_credit else Decimal(-1)
     return [
-        CashItem(on, sign * amount, series.latest_event_id, "projected", series.category,
+        CashItem(on, sign * series.amount_on(on, amount), series.latest_event_id, "projected", series.category,
                  series.description, series.key)
         for on in _occurrences(series, start, end)
-        if not _covered(series, on, existing)
+        if not _covered(series, on, existing) and (series.ends_on is None or on < series.ends_on)
     ]
 
 

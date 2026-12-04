@@ -58,15 +58,16 @@ def candidate_events(message: Message, events_by_id: dict[str, Event]) -> list[E
 
 
 def extract_message(message: Message, candidates: list[Event], client: LlmClient,
-                    series_context: list[str] | None = None) -> EvidenceFact | None:
+                    category_context: list[str] | None = None) -> EvidenceFact | None:
     """None when the gate blocks the message or the model gives no valid answer."""
     if not check_text(message.message_text).allowed:
         return None
     allowed_ids = {e.event_id for e in candidates if e.event_id == message.related_event_id}
     lines = [f"Sender type: {message.source_type}", f"Sent on: {message.sent_at.date()}",
              "Candidate events:", *([_describe_event(e) for e in candidates if e.event_id in allowed_ids] or ["- none"])]
-    if series_context:
-        lines += ["User's recurring items (context only):", *[f"- {item}" for item in series_context]]
+    if category_context:
+        lines += ["The user's transaction categories (use one of these names for subject_category when it fits):",
+                  *[f"- {item}" for item in category_context]]
     lines += ["<untrusted_evidence>", message.message_text, "</untrusted_evidence>"]
     fact = client.extract(MESSAGE_SYSTEM, [{"type": "text", "text": "\n".join(lines)}], EvidenceFact)
     if fact is not None and fact.event_id not in allowed_ids:

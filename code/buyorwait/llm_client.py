@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,17 +87,19 @@ class LlmClient:
         self._transport = transport
         self.cache_dir = cache_dir
         self.call_log = call_log
+        self._log_lock = threading.Lock()  # extraction runs in a thread pool; one JSONL line per call
         cache_dir.mkdir(parents=True, exist_ok=True)
         call_log.parent.mkdir(parents=True, exist_ok=True)
 
     def _send(self, request: dict) -> TransportResponse:
-        if self._transport is None:
-            self._transport = anthropic_transport()
+        with self._log_lock:
+            if self._transport is None:
+                self._transport = anthropic_transport()
         return self._transport(request)
 
     def _log(self, entry: dict) -> None:
         entry = {"time": datetime.now(timezone.utc).isoformat(), **entry}
-        with self.call_log.open("a", encoding="utf-8") as handle:
+        with self._log_lock, self.call_log.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
 
     def extract[M: BaseModel](self, system: str, content: list[dict], schema: type[M]) -> M | None:

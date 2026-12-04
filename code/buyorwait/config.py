@@ -28,3 +28,4 @@ API_TIMEOUT_SECONDS = 60
 SCHEMA_RETRIES = 2  # guidelines: retry invalid output at most twice with the error
 MAX_EVIDENCE_CHARS = 4000  # T6: longer free text is not sent to the model
 EFFORT = "medium"  # Opus 5.5 default effort, set explicitly; extraction is short and structured
+EXTRACTION_WORKERS = 8  # concurrent model calls during evidence extraction

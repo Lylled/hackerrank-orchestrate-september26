@@ -32,6 +32,8 @@ class UnknownAmount:
     reason: Literal["blank_amount", "no_exchange_rate"]
     on: date
     description: str
+    direction: str = "debit"
+    category: str = ""
 
 
 def _is_duplicate(row: Event, by_id: dict[str, Event]) -> bool:
@@ -71,11 +73,11 @@ def build_cash_items(
         else:
             on, kind = row.cash_date, ("scheduled" if row.status == "scheduled" else "settled")
         if row.amount is None:
-            unknown.append(UnknownAmount(row.event_id, "blank_amount", on, row.description))
+            unknown.append(UnknownAmount(row.event_id, "blank_amount", on, row.description, row.direction, row.category))
             continue
         amount = convert(row.amount, row.currency, home_ccy, row.cash_date, rates)
         if amount is None:
-            unknown.append(UnknownAmount(row.event_id, "no_exchange_rate", on, row.description))
+            unknown.append(UnknownAmount(row.event_id, "no_exchange_rate", on, row.description, row.direction, row.category))
             continue
         sign = Decimal(1) if row.direction == "credit" else Decimal(-1)
         items.append(CashItem(on, sign * amount, row.event_id, kind, row.category, row.description))

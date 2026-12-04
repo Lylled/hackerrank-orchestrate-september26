@@ -20,7 +20,7 @@ RD = date(2026, 3, 10)
 
 def _b0(extra=()):
     evs = b0_events() + list(extra)
-    return build_forecast(b0_profile(), b0_request(), evs, [])
+    return build_forecast(b0_profile(), b0_request(), evs, [])[:3]
 
 
 def test_b0_max_safe_today_is_20000():
@@ -66,7 +66,7 @@ def test_stop_change_raises_lowest_balance():
 def test_deadline_beyond_window_uses_window():
     # Without any salary, 25,000 never becomes safe inside the 90-day window.
     evs = [e for e in b0_events() if e.category == "rent"]
-    fc, _, _ = build_forecast(b0_profile(), b0_request(desired_completion_date=date(2026, 12, 31)), evs, [])
+    fc, _, _, _ = build_forecast(b0_profile(), b0_request(desired_completion_date=date(2026, 12, 31)), evs, [])
     assert fc.horizon_end == date(2026, 6, 7)
     assert earliest_full_payment_date(fc, Decimal("25000")) is None
 

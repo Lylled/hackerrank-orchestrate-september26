@@ -1,0 +1,150 @@
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+from buyorwait.cash_state import CashItem, UnknownAmount, build_cash_items
+from buyorwait.evidence_application import apply_evidence
+from buyorwait.recurrence import detect_series
+from buyorwait.schemas import EvidenceFact, ImageFact, ImageRef, Message
+from factories import b0_events, b0_request
+
+REQUEST = b0_request()  # request_date 2026-03-10; salary 12000 on the 25th; rent 5000 on the 1st
+
+
+def fact(change_type, **kw):
+    values = dict(subject_category=None, counterparty=None, event_id=None, new_amount=None, percent_change=None,
+                  currency=None, effective_date=None, is_unverified_claim=False,
+                  requests_payment_from_user=False, confidence="high")
+    values.update(kw)
+    return EvidenceFact(change_type=change_type, **values)
+
+
+def msg(day=1, related=None, mid="message_1"):
+    return Message(message_id=mid, user_id="user_t", request_id=None, related_event_id=related,
+                   sent_at=datetime(2026, 3, day, 9, tzinfo=timezone.utc), source_type="employer", message_text="x")
+
+
+def image_fact(total, due=None, after=None, currency="ZAR"):
+    return ImageFact(total_amount=Decimal(total), currency=currency, document_date=None, due_date=due,
+                     amount_after_due_date=None if after is None else Decimal(after), balance_due=None,
+                     document_type="bill", legible=True, visible_text="Telecom bill")
+
+
+def image(related):
+    return ImageRef(image_id="image_1", user_id="user_t", request_id=None, related_event_id=related)
+
+
+def _run(facts, items=None, unknowns=None, events=None, request=REQUEST):
+    events = events if events is not None else b0_events()
+    base_items, base_unknowns = build_cash_items(events, "ZAR", request.request_date, [])
+    series = detect_series(events, request.request_date, "ZAR", [])
+    out, _, left, notes = apply_evidence(base_items + (items or []), series, base_unknowns + (unknowns or []),
+                                         facts, request, "ZAR", [])
+    return out, left, notes
+
+
+def _amounts(items, category, credit=True):
+    return {i.on: i.amount for i in items if i.category == category and (i.amount > 0) == credit}
+
+
+def test_no_evidence_equals_plain_projection():
+    out, _, _ = _run([])
+    assert _amounts(out, "salary") == {date(2026, 3, 25): 12000, date(2026, 4, 25): 12000, date(2026, 5, 25): 12000}
+
+
+def test_ec09_late_fee_by_due_date():
+    bill = image_fact("704.05", due=date(2026, 3, 12), after="822.05")
+    on_time, _, _ = _run([(image("ev_bill"), bill)],
+                         unknowns=[UnknownAmount("ev_bill", "blank_amount", date(2026, 3, 12), "Telecom bill")])
+    late, _, _ = _run([(image("ev_bill"), bill)],
+                      unknowns=[UnknownAmount("ev_bill", "blank_amount", date(2026, 3, 13), "Telecom bill")])
+    assert [i.amount for i in on_time if i.event_id == "ev_bill"] == [Decimal("-704.05")]
+    assert [i.amount for i in late if i.event_id == "ev_bill"] == [Decimal("-822.05")]
+
+
+def test_image_fills_unknown_amount():
+    unknown = UnknownAmount("ev_bill", "blank_amount", date(2026, 3, 20), "Water bill")
+    out, left, _ = _run([(image("ev_bill"), image_fact("310"))], unknowns=[unknown])
+    assert left == []
+    assert [(i.on, i.amount) for i in out if i.event_id == "ev_bill"] == [(date(2026, 3, 20), Decimal("-310"))]
+
+
+def test_flagged_claim_never_adds_money():
+    prize = fact("new_income_confirmed", subject_category="windfall", new_amount=Decimal("50000"), currency="ZAR",
+                 effective_date=date(2026, 3, 15), is_unverified_claim=True)
+    gym = CashItem(date(2026, 3, 20), Decimal("-800"), "ev_gym", "scheduled", "fitness", "Gym")
+    fee_waiver = fact("cancellation", event_id="ev_gym", requests_payment_from_user=True)
+    out, _, notes = _run([(msg(), prize), (msg(related="ev_gym"), fee_waiver)], items=[gym])
+    assert not any(i.amount > 0 and i.category == "windfall" for i in out)
+    assert any(i.event_id == "ev_gym" for i in out)
+    assert len(notes) == 2
+
+
+def test_salary_amendment_changes_projection():
+    raise_ = fact("amount_change", subject_category="salary", new_amount=Decimal("15000"), currency="ZAR",
+                  effective_date=date(2026, 4, 20))
+    out, _, _ = _run([(msg(), raise_)])
+    assert _amounts(out, "salary") == {date(2026, 3, 25): 12000, date(2026, 4, 25): 15000, date(2026, 5, 25): 15000}
+
+
+def test_low_confidence_raise_ignored_but_cut_applied():
+    raise_ = fact("amount_change", subject_category="salary", new_amount=Decimal("15000"), confidence="low")
+    cut = fact("amount_change", subject_category="salary", new_amount=Decimal("9000"), confidence="low")
+    assert set(_amounts(_run([(msg(), raise_)])[0], "salary").values()) == {12000}
+    assert set(_amounts(_run([(msg(), cut)])[0], "salary").values()) == {9000}
+
+
+def test_percent_change_on_rent():
+    rise = fact("amount_change", subject_category="rent", percent_change=Decimal("12"))
+    out, _, _ = _run([(msg(), rise)])
+    assert set(_amounts(out, "rent", credit=False).values()) == {Decimal("-5600.00")}
+
+
+def test_income_ended_stops_salary():
+    ended = fact("income_ended", subject_category="salary", effective_date=date(2026, 4, 1))
+    out, _, _ = _run([(msg(), ended)])
+    assert _amounts(out, "salary") == {date(2026, 3, 25): 12000}
+
+
+def test_cancellation_removes_scheduled_debit():
+    gym = CashItem(date(2026, 3, 20), Decimal("-800"), "ev_gym", "scheduled", "fitness", "Gym")
+    out, _, _ = _run([(msg(related="ev_gym"), fact("cancellation", event_id="ev_gym"))], items=[gym])
+    assert not any(i.event_id == "ev_gym" for i in out)
+
+
+def test_newer_message_wins():
+    gym = CashItem(date(2026, 3, 20), Decimal("-800"), "ev_gym", "scheduled", "fitness", "Gym")
+    old = (msg(day=2, related="ev_gym", mid="m_old"), fact("amount_change", event_id="ev_gym", new_amount=Decimal("900")))
+    new = (msg(day=5, related="ev_gym", mid="m_new"), fact("amount_change", event_id="ev_gym", new_amount=Decimal("950")))
+    out, _, _ = _run([new, old], items=[gym])
+    assert [i.amount for i in out if i.event_id == "ev_gym"] == [Decimal("-950")]
+
+
+def test_salary_date_change_moves_next_payday():
+    moved = fact("date_change", subject_category="salary", effective_date=date(2026, 3, 30))
+    out, _, _ = _run([(msg(), moved)])
+    assert _amounts(out, "salary") == {date(2026, 3, 30): 12000, date(2026, 4, 25): 12000, date(2026, 5, 25): 12000}
+
+
+def test_confirmed_new_income_added_once():
+    first = fact("new_income_confirmed", subject_category="salary", new_amount=Decimal("1661"), currency="ZAR",
+                 effective_date=date(2026, 3, 15))
+    out, _, _ = _run([(msg(), first)], events=[])
+    assert _amounts(out, "salary") == {date(2026, 3, 15): 1661}
+
+
+def test_message_sent_after_request_date_ignored():
+    late = Message(message_id="m", user_id="user_t", request_id=None, related_event_id=None,
+                   sent_at=datetime(2026, 3, 11, tzinfo=timezone.utc), source_type="employer", message_text="x")
+    ended = fact("income_ended", subject_category="salary", effective_date=date(2026, 4, 1))
+    out, _, _ = _run([(late, ended)])
+    assert len(_amounts(out, "salary")) == 3
+
+
+def test_image_filled_salary_not_projected_twice():
+    from factories import event
+    payday = event(date(2026, 3, 25), None, direction="credit", status="scheduled", category="salary",
+                   description="Salary deposit", event_id="ev_pay")
+    payslip = image_fact("12500")
+    out, left, _ = _run([(image("ev_pay"), payslip)], events=b0_events() + [payday])
+    assert left == []
+    assert _amounts(out, "salary") == {date(2026, 3, 25): 12500, date(2026, 4, 25): 12000, date(2026, 5, 25): 12000}

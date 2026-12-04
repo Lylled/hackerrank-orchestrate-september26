@@ -12,7 +12,8 @@ from typing import Literal
 from buyorwait import config
 from buyorwait.cash_state import CashItem, UnknownAmount, build_cash_items
 from buyorwait.money import floor_cents
-from buyorwait.recurrence import Series, detect_series, project_all
+from buyorwait.evidence_application import Fact, apply_evidence
+from buyorwait.recurrence import Series, detect_series
 from buyorwait.schemas import Event, ExchangeRate, Profile, Request
 
 Payment = tuple[date, Decimal]
@@ -102,12 +103,13 @@ def earliest_full_payment_date(fc: Forecast, amount: Decimal) -> date | None:
 
 
 def build_forecast(
-    profile: Profile, request: Request, events: list[Event], rates: list[ExchangeRate]
-) -> tuple[Forecast, list[Series], list[UnknownAmount]]:
-    """Cash items from event rows plus projections of detected recurring series."""
+    profile: Profile, request: Request, events: list[Event], rates: list[ExchangeRate], facts: list[Fact] | None = None
+) -> tuple[Forecast, list[Series], list[UnknownAmount], list[str]]:
+    """Cash items from event rows, amended by evidence, plus projections of detected recurring series.
+    The last element holds review notes about evidence that was not applied."""
     items, unknown = build_cash_items(events, profile.home_currency, request.request_date, rates)
     series = detect_series(events, request.request_date, profile.home_currency, rates)
-    items += project_all(series, request.request_date, config.FORECAST_DAYS, items)
-    fc = Forecast(profile.current_available_balance, profile.minimum_balance_to_keep, request.request_date,
-                  sorted(items, key=lambda i: (i.on, -i.amount, i.event_id)))
-    return fc, series, unknown
+    items, series, unknown, notes = apply_evidence(items, series, unknown, facts or [], request,
+                                                   profile.home_currency, rates)
+    fc = Forecast(profile.current_available_balance, profile.minimum_balance_to_keep, request.request_date, items)
+    return fc, series, unknown, notes

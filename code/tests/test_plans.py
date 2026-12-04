@@ -14,7 +14,7 @@ def _decide(profile=None, request=None, extra=(), options=None, events=None):
     profile = profile or b0_profile()
     request = request or b0_request()
     evs = (b0_events() if events is None else events) + list(extra)
-    fc, series, _ = build_forecast(profile, request, evs, [])
+    fc, series, _, _ = build_forecast(profile, request, evs, [])
     return decide(request, profile, fc, series, options if options is not None else [full_option(request)])
 
 

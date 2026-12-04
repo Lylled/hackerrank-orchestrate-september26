@@ -12,7 +12,7 @@ B0_TEXT = ("Wait until 25 March 2026, then pay ZAR 25,000 in full. "
 
 def _decision(profile=None, request=None, extra=()):
     profile, request = profile or b0_profile(), request or b0_request()
-    fc, series, _ = build_forecast(profile, request, b0_events() + list(extra), [])
+    fc, series, _, _ = build_forecast(profile, request, b0_events() + list(extra), [])
     return decide(request, profile, fc, series, [full_option(request)]), request, profile
 
 

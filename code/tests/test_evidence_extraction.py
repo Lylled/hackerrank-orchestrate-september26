@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from buyorwait.evidence_extraction import extract_image, extract_message
 from buyorwait.llm_client import LlmClient, TransportResponse
 from buyorwait.schemas import ImageRef, Message
-from tests.factories import event
+from factories import event
 
 FACT = json.dumps({"change_type": "amount_change", "subject_category": "rent", "counterparty": None,
                    "event_id": "event_1", "new_amount": 900, "percent_change": None, "currency": "EUR", "effective_date": "2026-04-01",
