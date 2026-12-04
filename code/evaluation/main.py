@@ -83,8 +83,10 @@ def _context(data_dir: Path, requests_file: str) -> dict[str, dict]:
 
 def _evaluate(data_dir: Path, requests_file: str, expected_path: Path, ids: set[str] | None,
               use_model: bool, run_dir: Path, label: str) -> list[dict]:
-    out_path = run_dir / f"output-{label}.csv"
-    run(data_dir, out_path, requests_file, use_model=use_model, only_ids=ids, run_dir=run_dir)
+    case_dir = run_dir / label  # own review file and call log per case
+    case_dir.mkdir(parents=True, exist_ok=True)
+    out_path = case_dir / "output.csv"
+    run(data_dir, out_path, requests_file, use_model=use_model, only_ids=ids, run_dir=case_dir)
     got, expected = _read_csv(out_path), _read_csv(expected_path)
     context = _context(data_dir, requests_file)
     results = []

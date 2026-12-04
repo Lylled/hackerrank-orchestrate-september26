@@ -1,0 +1,2 @@
+payment_option_id,request_id,payment_method,payment_amount,number_of_payments,first_payment_date,payment_frequency_days,financing_fee,total_payable_amount
+payment_option_b0,request_b0,full_payment,25000,1,2026-03-10,,0,25000

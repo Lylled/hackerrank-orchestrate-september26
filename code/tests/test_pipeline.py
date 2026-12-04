@@ -50,3 +50,13 @@ def test_one_bad_request_does_not_stop_run(tmp_path):
     assert rows[0]["recommended_payment_method"] == "wait"
     assert rows[1]["recommended_payment_method"] == "not_recommended"
     assert any(e.request_id == "request_x" for e in result.review)
+
+
+def test_pending_unconfirmed_bill_cites_its_own_due_date(tmp_path):
+    data = _copy_b0(tmp_path)
+    with (data / "financial_events.csv").open("a", encoding="utf-8") as handle:
+        handle.write("ev_bill,user_b0,expense,Water bill,utilities,debit,,ZAR,2026-03-02,2026-03-14,pending,,fixed,\n")
+    out = tmp_path / "output.csv"
+    run(data, out, use_model=False, run_dir=tmp_path / "run")
+    explanation = _rows(out)[0]["decision_explanation"]
+    assert "14 March 2026" in explanation and "10 March 2026" not in explanation

@@ -1,0 +1,2 @@
+request_id,amount_safe_to_pay,affordability_status,recommended_payment_method,payment_plan,earliest_date_for_full_payment,spending_changes_needed,decision_explanation
+request_b0,0,not_affordable,not_recommended,none,,none,"Not recommended: the amount of the water and power bill due 14 March 2026 could not be confirmed from the supplied evidence, so the payment's safety cannot be verified."

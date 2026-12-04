@@ -111,7 +111,9 @@ def decide_request(ds: Dataset, request: Request, review: list[ReviewEntry],
         first = open_unknowns[0]
         for u in open_unknowns:
             review.append(ReviewEntry(request.request_id, u.event_id, f"unconfirmed_amount:{u.reason}"))
-        return fallback_row(request, explain_unconfirmed(first.description, first.on))
+        event = ds.events_by_id(request.user_id).get(first.event_id)
+        due = event.cash_date if event else first.on  # a pending debit is reserved today but cites its own date
+        return fallback_row(request, explain_unconfirmed(first.description, due))
     decision = decide(request, profile, fc, series, ds.options_by_request.get(request.request_id, []))
     return row_from_decision(request, decision, explain(decision, request, profile))
 
