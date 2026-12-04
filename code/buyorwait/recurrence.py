@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
+from statistics import median
 from typing import Literal
 
 from buyorwait import config
@@ -19,7 +20,7 @@ from buyorwait.cash_state import CashItem
 from buyorwait.money import convert
 from buyorwait.schemas import Event, ExchangeRate
 
-Cadence = Literal["weekly", "fortnightly", "monthly"]
+Cadence = int | Literal["monthly"]  # a fixed gap in days, or the same day of every month
 SALARY_CATEGORY = "salary"
 NOT_RECURRING_TYPES = {"refund", "investment_sale", "investment_valuation"}  # spec: refunds are not recurring
 
@@ -76,13 +77,23 @@ def _min_occurrences(category: str, direction: str) -> int:
     return config.MIN_OCCURRENCES_EXPENSE
 
 
-def _fixed_gap_cadence(dates: list[date]) -> Cadence | None:
+def _cadence_days(cadence: Cadence) -> int:
+    return config.MONTH_DAYS if cadence == "monthly" else cadence
+
+
+def _tolerance(cadence: Cadence) -> int:
+    return config.MONTHLY_TOLERANCE_DAYS if cadence == "monthly" else config.FIXED_GAP_TOLERANCE_DAYS
+
+
+def _fixed_gap_cadence(dates: list[date]) -> int | None:
+    """The gap in days when every gap is within tolerance of the median gap, else None."""
     gaps = [(b - a).days for a, b in zip(dates, dates[1:])]
-    for cadence in ("weekly", "fortnightly"):
-        step, tol = config.CADENCE_DAYS[cadence], config.GAP_TOLERANCE_DAYS[cadence]
-        if gaps and all(abs(g - step) <= tol for g in gaps):
-            return cadence
-    return None
+    if not gaps:
+        return None
+    step = round(median(gaps))
+    if not config.FIXED_GAP_MIN_DAYS <= step <= config.FIXED_GAP_MAX_DAYS:
+        return None
+    return step if all(abs(g - step) <= config.FIXED_GAP_TOLERANCE_DAYS for g in gaps) else None
 
 
 def _month_index(d: date) -> int:
@@ -92,7 +103,7 @@ def _month_index(d: date) -> int:
 def _monthly_clusters(events: list[Event], min_count: int) -> list[list[Event]] | None:
     """Split events into day-of-month clusters; each must occur once per consecutive month.
     Returns the clusters (each sorted by date), or None when the events are not monthly."""
-    tol = config.GAP_TOLERANCE_DAYS["monthly"]
+    tol = config.MONTHLY_TOLERANCE_DAYS
     clusters: list[list[Event]] = []
     for e in sorted(events, key=lambda x: (x.event_date.day, x.event_date)):
         if clusters and e.event_date.day - clusters[-1][0].event_date.day <= tol:
@@ -108,7 +119,7 @@ def _monthly_clusters(events: list[Event], min_count: int) -> list[list[Event]] 
 
 
 def _is_active(last: date, cadence: Cadence, request_date: date) -> bool:
-    return (request_date - last).days <= config.CADENCE_DAYS[cadence] * config.ACTIVE_WITHIN_CADENCES
+    return (request_date - last).days <= _cadence_days(cadence) * config.ACTIVE_WITHIN_CADENCES
 
 
 def _make_series(key: tuple[str, str, str], events: list[Event], cadence: Cadence) -> Series:
@@ -209,7 +220,7 @@ def _occurrences(series: Series, start: date, end: date) -> list[date]:
             if series.cadence == "monthly":
                 d = add_months(anchor, k)
             else:
-                d = anchor + timedelta(days=config.CADENCE_DAYS[series.cadence] * k)
+                d = anchor + timedelta(days=series.cadence * k)
             if d > end:
                 break
             if d >= start:
@@ -221,7 +232,7 @@ def _occurrences(series: Series, start: date, end: date) -> list[date]:
 def _covered(series: Series, on: date, existing: list[CashItem]) -> bool:
     """A scheduled or pending row of the same category and direction near the projected date
     already represents this occurrence, so it is not counted twice."""
-    tol = config.GAP_TOLERANCE_DAYS[series.cadence]
+    tol = _tolerance(series.cadence)
     return any(
         item.category == series.category
         and (item.amount > 0) == series.is_credit

@@ -59,6 +59,21 @@ def test_two_differing_salaries_are_still_projected():
     assert _proj(evs)[0] == (date(2026, 3, 25), Decimal("6000"))
 
 
+def test_ten_day_cadence_is_projected():
+    """Any steady gap between weekly and monthly is a cadence (e.g. groceries every 10 days)."""
+    evs = [event(date(2026, 1, 9) + timedelta(days=10 * k), "300", category="groceries",
+                 description=f"Shop {k}") for k in range(6)]
+    got = _proj(evs)
+    assert [d for d, _ in got[:3]] == [date(2026, 3, 10), date(2026, 3, 20), date(2026, 3, 30)]
+    assert all(a == Decimal("-300") for _, a in got)
+
+
+def test_uneven_gaps_are_not_a_cadence():
+    evs = [event(date(2026, 1, 9) + timedelta(days=d), "300", category="groceries", description=f"Shop {d}")
+           for d in (0, 10, 16, 30, 35, 50)]
+    assert _proj(evs) == []
+
+
 def test_c1_variable_debit_uses_recent_max():
     amounts = ["700", "950", "820", "610"]
     evs = [event(date(2026, 2, 9) + timedelta(days=7 * k), a, category="groceries",

@@ -18,7 +18,9 @@ PRICES = {"claude-opus-5-5": (Decimal("4"), Decimal("20"))}
 PROVIDER = "Anthropic (Claude API)"
 
 
-def _usd(value: Decimal) -> str:
+def _usd(value: Decimal | None, unpriced: list[str]) -> str:
+    if value is None:
+        return "unknown (no price for " + ", ".join(f"`{m}`" for m in unpriced) + ")"
     return f"${value.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)}"
 
 
@@ -36,10 +38,15 @@ def summarize(calls: list[dict], requests: int) -> dict:
         stats["input"] += call.get("input_tokens", 0)
         stats["output"] += call.get("output_tokens", 0)
     for model, stats in per_model.items():
+        if model not in PRICES:  # e.g. a refusal-fallback model; its tokens are still reported
+            stats["cost"] = None
+            continue
         price_in, price_out = PRICES[model]
         stats["cost"] = (Decimal(stats["input"]) * price_in + Decimal(stats["output"]) * price_out) / Decimal(1_000_000)
     total = {key: sum(s[key] for s in per_model.values()) for key in ("calls", "cache_hits", "errors", "invalid",
-                                                                       "input", "output", "cost")}
+                                                                       "input", "output")}
+    costs = [s["cost"] for s in per_model.values()]
+    total["cost"] = None if None in costs else sum(costs, Decimal(0))
     return {"per_model": dict(per_model), "total": total, "requests": requests}
 
 
@@ -59,6 +66,7 @@ def replay_note(calls: list[dict], replay: list[dict], replay_dir: Path) -> str:
 
 def render(summary: dict, run_dir: Path, note: str | None = None) -> str:
     total, n = summary["total"], summary["requests"]
+    unpriced = sorted(m for m, s in summary["per_model"].items() if s["cost"] is None)
     tokens = total["input"] + total["output"]
     lines = [
         "# Usage report — final full-dataset run",
@@ -77,7 +85,7 @@ def render(summary: dict, run_dir: Path, note: str | None = None) -> str:
     ]
     for model, s in sorted(summary["per_model"].items()):
         lines.append(f"| {PROVIDER} | `{model}` | {s['calls']} | {s['cache_hits']} | {s['errors']} | {s['invalid']} | "
-                     f"{s['input']:,} | {s['output']:,} | {_usd(s['cost'])} |")
+                     f"{s['input']:,} | {s['output']:,} | {_usd(s['cost'], [model])} |")
     lines += [
         "",
         "## Overall",
@@ -90,8 +98,8 @@ def render(summary: dict, run_dir: Path, note: str | None = None) -> str:
         f"| Total tokens | {tokens:,} |",
         f"| Average tokens per request | {Decimal(tokens) / n:,.1f} |",
         f"| Average model calls per request | {Decimal(total['calls']) / n:.2f} |",
-        f"| Estimated total cost | {_usd(total['cost'])} |",
-        f"| Estimated cost per request | {_usd(total['cost'] / n)} |",
+        f"| Estimated total cost | {_usd(total['cost'], unpriced)} |",
+        f"| Estimated cost per request | {_usd(None if total['cost'] is None else total['cost'] / n, unpriced)} |",
         "",
         "Pricing used: " + "; ".join(f"`{m}` ${p[0]} per million input tokens, ${p[1]} per million output tokens"
                                      for m, p in PRICES.items()) + ".",

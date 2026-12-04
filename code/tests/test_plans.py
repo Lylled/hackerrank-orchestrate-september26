@@ -1,8 +1,6 @@
 from datetime import date
 from decimal import Decimal
 
-import pytest
-
 from buyorwait.forecast import Forecast, build_forecast
 from buyorwait.plans import decide
 from factories import b0_events, b0_profile, b0_request, event, full_option, installment_option, monthly
@@ -153,10 +151,10 @@ def test_ec10_not_affordable():
     assert d.earliest_date_for_full_payment is None and d.payment_plan == "none"
 
 
-@pytest.mark.xfail(strict=True, reason="FLAGGED FOR OWNER: approved EC-10 expects 20000, but three projected "
-                   "rent debits (04-01, 05-01, 06-01) with no salary give a lowest balance of 15,000, i.e. 5,000")
 def test_ec10_amount_safe_owner_expected():
-    assert _ec10_decision().amount_safe_to_pay == Decimal("20000")
+    """Owner corrected 2026-12-04: three projected rent debits (04-01, 05-01, 06-01) and no salary
+    leave 30,000 - 15,000 - 10,000 = 5,000 safe today."""
+    assert _ec10_decision().amount_safe_to_pay == Decimal("5000")
 
 
 def test_amount_safe_capped_at_request():

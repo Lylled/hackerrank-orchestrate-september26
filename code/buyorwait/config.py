@@ -11,8 +11,13 @@ RUNS_DIR = REPO_ROOT / "runs"  # per-run call log, review file and eval reports
 FORECAST_DAYS = 90  # spec: "Forecast the user's balance for the next 90 days"
 
 # OD-2 recurrence parameters (general cadences, not tuned to samples)
-CADENCE_DAYS = {"weekly": 7, "fortnightly": 14, "monthly": 30}  # common billing and pay cycles
-GAP_TOLERANCE_DAYS = {"weekly": 2, "fortnightly": 2, "monthly": 3}  # weekends and month-length drift
+# Fixed-gap cadences: any steady gap from weekly up to just under a month (weekly, 10-day,
+# fortnightly, 3-weekly ...). Monthly bills (gaps of 28-31 days) use the day-of-month rule instead.
+FIXED_GAP_MIN_DAYS = 7
+FIXED_GAP_MAX_DAYS = 27
+FIXED_GAP_TOLERANCE_DAYS = 2  # weekends and short delays
+MONTHLY_TOLERANCE_DAYS = 3  # month-length drift
+MONTH_DAYS = 30  # length of one monthly cadence for the activity check
 MIN_OCCURRENCES_EXPENSE = 3  # two gaps are needed to call a pattern regular
 MIN_OCCURRENCES_SALARY = 2  # salary: one gap plus the employer source; still history-supported
 ACTIVE_WITHIN_CADENCES = 1.5  # a series that skipped more than one cycle is treated as ended

@@ -1,2 +1,2 @@
 request_id,amount_safe_to_pay,affordability_status,recommended_payment_method,payment_plan,earliest_date_for_full_payment,spending_changes_needed,decision_explanation
-request_b0,20000,not_affordable,not_recommended,none,,none,"Do not make this payment by 10 April 2026. None of the available options keeps the ZAR 10,000 minimum protected."
+request_b0,5000,not_affordable,not_recommended,none,,none,"Do not make this payment by 10 April 2026. None of the available options keeps the ZAR 10,000 minimum protected."

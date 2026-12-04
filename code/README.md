@@ -55,7 +55,7 @@ cd code && python -m pytest -q
 - `edge` runs the synthetic cases in `code/tests/fixtures/`.
 - The runner scores every output field and checks that each amount and date in the explanation
   appears in the row or the request. It prints the difference from the previous report of the same split.
-- `usage_report.py` writes `code/evaluation/usage_report.md` from a run's call log; `--output-run` checks that a later run wrote `output.csv` purely from that run's cached responses (0 API calls) and says so.
+- `usage_report.py` writes `code/evaluation/usage_report.md` from a run's call log (a model with no known price, such as a refusal fallback, is listed with its tokens and "unknown" cost); `--output-run` checks that a later run wrote `output.csv` purely from that run's cached responses (0 API calls) and says so.
 
 ## Architecture
 
@@ -71,7 +71,8 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
    - Scheduled rows count on their settlement date.
    - Foreign amounts are converted at the dated rate (`money.py`).
    - A blank amount or a missing rate becomes an *unknown amount*, never zero.
-3. **Recurrence** (`recurrence.py`): weekly, fortnightly or monthly series, found per category
+3. **Recurrence** (`recurrence.py`): series with any steady gap from 7 to 27 days (weekly, every 10
+   days, fortnightly …) or on the same day of every month, found per category
    first, then per description.
    - A series needs 3 occurrences (salary 2) and must be active within 1.5 cadences.
    - Projected debits use the highest recent amount; salary uses the lowest.
@@ -121,8 +122,8 @@ The full log, with measured results, is in `DECISIONS.md` at the repository root
 
 ## Known limitations
 
-- Cadences other than weekly, fortnightly and monthly (for example groceries every ~10 days) are
-  not detected, so that spending is not reserved.
+- Irregular spending (no steady gap and not monthly) is not detected as recurring, so it is not
+  reserved.
 - Projected amounts (highest recent debit, lowest recent salary) are a conservative approximation.
   They rarely match the samples' exact `amount_safe_to_pay`.
 - Variable income is never projected: income in another category, or salary whose recent payments

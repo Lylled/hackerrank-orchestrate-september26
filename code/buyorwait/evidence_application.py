@@ -210,7 +210,7 @@ def _add_confirmed_income(source: str, fact: EvidenceFact, items: list[CashItem]
     if amount is None:
         return items
     category = (fact.subject_category or "income").casefold()
-    tolerance = max(config.GAP_TOLERANCE_DAYS.values())
+    tolerance = max(config.FIXED_GAP_TOLERANCE_DAYS, config.MONTHLY_TOLERANCE_DAYS)
     same = [i for i in items if i.amount > 0 and i.category.casefold() == category and abs((i.on - on).days) <= tolerance]
     if same:  # the confirmed credit is already in the forecast: confirm its date and amount
         return [replace(i, on=on, amount=amount) if i is same[0] else i for i in items]
