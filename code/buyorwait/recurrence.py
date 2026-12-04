@@ -1,6 +1,7 @@
 """Recurrence detection and 90-day projection (DECISIONS.md: forecasting A1, B1, C1; OD-2).
 
-Series are found in two passes over settled history:
+Series are found in two passes over settled history plus scheduled rows, using each row's
+event_date (the due date; a late settlement does not change the schedule):
 1. per (category, direction): spending in one category often has varying merchant names,
    so a weekly grocery habit only shows as regular at category level;
 2. per (category, description, direction) for groups whose category as a whole is not
@@ -8,14 +9,15 @@ Series are found in two passes over settled history:
 """
 from calendar import monthrange
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
 from buyorwait import config
 from buyorwait.cash_state import CashItem
-from buyorwait.schemas import Event
+from buyorwait.money import convert
+from buyorwait.schemas import Event, ExchangeRate
 
 Cadence = Literal["weekly", "fortnightly", "monthly"]
 SALARY_CATEGORY = "salary"
@@ -27,10 +29,11 @@ class Series:
     key: tuple[str, str, str]  # (category, description, direction); description "" = whole category
     events: list[Event]
     cadence: Cadence
-    anchors: list[date]  # last occurrence per day-of-month cluster (one anchor for weekly/fortnightly)
+    anchors: list[date]  # last occurrence; projection continues from here
     latest_event_id: str
     flexibility: str
     minimum_allowed_amount: Decimal | None
+    home_amounts: dict[str, Decimal] = field(default_factory=dict)  # event_id -> amount in home currency
 
     @property
     def category(self) -> str:
@@ -46,16 +49,17 @@ class Series:
 
 
 def _history(events: list[Event], request_date: date) -> list[Event]:
+    """Occurrences that show a pattern: settled rows up to request_date plus scheduled rows
+    (confirmed future occurrences such as the next confirmed salary)."""
     return sorted(
         (
             e
             for e in events
-            if e.status == "settled"
-            and e.cash_date <= request_date
+            if ((e.status == "settled" and e.cash_date <= request_date) or e.status == "scheduled")
             and e.direction in ("debit", "credit")
             and e.event_type not in NOT_RECURRING_TYPES
         ),
-        key=lambda e: (e.cash_date, e.event_id),
+        key=lambda e: (e.event_date, e.event_id),
     )
 
 
@@ -78,71 +82,96 @@ def _month_index(d: date) -> int:
     return d.year * 12 + d.month
 
 
-def _monthly_clusters(dates: list[date], min_count: int) -> list[date] | None:
-    """Split dates into day-of-month clusters; each must occur once per consecutive month.
-    Returns the last date of each cluster, or None when the dates are not monthly."""
+def _monthly_clusters(events: list[Event], min_count: int) -> list[list[Event]] | None:
+    """Split events into day-of-month clusters; each must occur once per consecutive month.
+    Returns the clusters (each sorted by date), or None when the events are not monthly."""
     tol = config.GAP_TOLERANCE_DAYS["monthly"]
-    clusters: list[list[date]] = []
-    for d in sorted(dates, key=lambda x: (x.day, x)):
-        if clusters and d.day - clusters[-1][0].day <= tol:
-            clusters[-1].append(d)
+    clusters: list[list[Event]] = []
+    for e in sorted(events, key=lambda x: (x.event_date.day, x.event_date)):
+        if clusters and e.event_date.day - clusters[-1][0].event_date.day <= tol:
+            clusters[-1].append(e)
         else:
-            clusters.append([d])
-    anchors = []
+            clusters.append([e])
     for cluster in clusters:
-        cluster.sort()
-        months = [_month_index(d) for d in cluster]
+        cluster.sort(key=lambda x: (x.event_date, x.event_id))
+        months = [_month_index(x.event_date) for x in cluster]
         if len(cluster) < min_count or any(b - a != 1 for a, b in zip(months, months[1:])):
             return None
-        anchors.append(cluster[-1])
-    return sorted(anchors)
+    return clusters
 
 
-def _detect_group(events: list[Event], key: tuple[str, str, str], request_date: date) -> Series | None:
-    category, _, direction = key
-    min_count = _min_occurrences(category, direction)
-    dates = [e.cash_date for e in events]
-    if len(events) < min_count:
-        return None
-    cadence: Cadence | None = _fixed_gap_cadence(dates)
-    anchors = [dates[-1]] if cadence else None
-    if cadence is None:
-        anchors = _monthly_clusters(dates, min_count)
-        cadence = "monthly" if anchors else None
-    if cadence is None or anchors is None:
-        return None
-    active_days = config.CADENCE_DAYS[cadence] * config.ACTIVE_WITHIN_CADENCES
-    if (request_date - dates[-1]).days > active_days:
-        return None
+def _is_active(last: date, cadence: Cadence, request_date: date) -> bool:
+    return (request_date - last).days <= config.CADENCE_DAYS[cadence] * config.ACTIVE_WITHIN_CADENCES
+
+
+def _make_series(key: tuple[str, str, str], events: list[Event], cadence: Cadence) -> Series:
     latest = events[-1]
-    return Series(key, events, cadence, anchors, latest.event_id, latest.flexibility,
+    return Series(key, events, cadence, [latest.event_date], latest.event_id, latest.flexibility,
                   latest.minimum_allowed_amount)
 
 
-def detect_series(events: list[Event], request_date: date) -> list[Series]:
+def _detect_group(events: list[Event], key: tuple[str, str, str], request_date: date) -> list[Series] | None:
+    """Series for one group, or None when the group is not regular. A monthly group with several
+    day-of-month clusters (e.g. two pay days) gives one series per cluster that is still active."""
+    category, description, direction = key
+    min_count = _min_occurrences(category, direction)
+    if len(events) < min_count:
+        return None
+    cadence = _fixed_gap_cadence([e.event_date for e in events])
+    if cadence:
+        return [_make_series(key, events, cadence)] if _is_active(events[-1].event_date, cadence, request_date) else []
+    clusters = _monthly_clusters(events, min_count)
+    if clusters is None:
+        return None
+    if len(clusters) == 1:
+        sub_keys = [key]
+    else:
+        sub_keys = [(category, f"{description}@day{c[0].event_date.day}", direction) for c in clusters]
+    return [_make_series(k, c, "monthly") for k, c in zip(sub_keys, clusters)
+            if _is_active(c[-1].event_date, "monthly", request_date)]
+
+
+def _home_amounts(events: list[Event], home_ccy: str | None, rates: list[ExchangeRate]) -> dict[str, Decimal]:
+    """Amounts in the home currency at each row's own settlement-date rate; rows without an amount
+    or a rate are left out (never treated as zero)."""
+    out = {}
+    for e in events:
+        if e.amount is None:
+            continue
+        value = e.amount if home_ccy is None else convert(e.amount, e.currency, home_ccy, e.cash_date, rates)
+        if value is not None:
+            out[e.event_id] = value
+    return out
+
+
+def detect_series(events: list[Event], request_date: date, home_ccy: str | None = None,
+                  rates: list[ExchangeRate] | None = None) -> list[Series]:
+    """home_ccy None means amounts are already in the home currency (no conversion)."""
     history = _history(events, request_date)
+    amounts = _home_amounts(history, home_ccy, rates or [])
     by_category: dict[tuple[str, str], list[Event]] = defaultdict(list)
     for e in history:
         by_category[(e.category, e.direction)].append(e)
     found: list[Series] = []
     for (category, direction), group in by_category.items():
         whole = _detect_group(group, (category, "", direction), request_date)
-        if whole:
-            found.append(whole)
+        if whole is not None:
+            found.extend(whole)
             continue
         by_description: dict[str, list[Event]] = defaultdict(list)
         for e in group:
             by_description[e.description].append(e)
         for description, sub in by_description.items():
-            series = _detect_group(sub, (category, description, direction), request_date)
-            if series:
-                found.append(series)
+            found.extend(_detect_group(sub, (category, description, direction), request_date) or [])
+    for s in found:
+        s.home_amounts = {e.event_id: amounts[e.event_id] for e in s.events if e.event_id in amounts}
     return sorted(found, key=lambda s: s.key)
 
 
 def _recent_amounts(series: Series, request_date: date) -> list[Decimal]:
     start = request_date - timedelta(days=config.RECENT_WINDOW_DAYS)
-    return [e.amount for e in series.events if e.amount is not None and e.cash_date > start]
+    return [series.home_amounts[e.event_id] for e in series.events
+            if e.event_id in series.home_amounts and e.event_date > start]
 
 
 def projected_amount(series: Series, request_date: date) -> Decimal | None:

@@ -106,7 +106,7 @@ def build_forecast(
 ) -> tuple[Forecast, list[Series], list[UnknownAmount]]:
     """Cash items from event rows plus projections of detected recurring series."""
     items, unknown = build_cash_items(events, profile.home_currency, request.request_date, rates)
-    series = detect_series(events, request.request_date)
+    series = detect_series(events, request.request_date, profile.home_currency, rates)
     items += project_all(series, request.request_date, config.FORECAST_DAYS, items)
     fc = Forecast(profile.current_available_balance, profile.minimum_balance_to_keep, request.request_date,
                   sorted(items, key=lambda i: (i.on, -i.amount, i.event_id)))

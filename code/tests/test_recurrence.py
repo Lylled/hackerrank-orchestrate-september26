@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from buyorwait.cash_state import CashItem
+from buyorwait.cash_state import CashItem, build_cash_items
 from buyorwait.recurrence import detect_series, project_all
 from factories import b0_events, event, monthly
 
@@ -107,3 +107,40 @@ def test_series_metadata_for_spending_changes():
     series = detect_series(evs, RD)
     assert len(series) == 1
     assert series[0].latest_event_id == evs[-1].event_id and series[0].flexibility == "stoppable"
+
+
+def test_ended_cluster_dropped_from_multi_day_series():
+    evs = []
+    for y, m in [(2025, 10), (2025, 11), (2025, 12), (2026, 1), (2026, 2)]:
+        evs.append(event(date(y, m, 15), "1300", direction="credit", category="salary", description="Primary"))
+    for y, m in [(2025, 10), (2025, 11), (2025, 12), (2026, 1)]:
+        evs.append(event(date(y, m, 20), "900", direction="credit", category="salary", description="Second"))
+    got = _proj(evs)
+    assert got == [(date(2026, 3, 15), Decimal("1300")), (date(2026, 4, 15), Decimal("1300")),
+                   (date(2026, 5, 15), Decimal("1300"))]
+
+
+def test_late_settlement_does_not_break_cadence():
+    evs = monthly(15, [(2025, 11), (2025, 12), (2026, 1)], "9000", direction="credit", category="salary")
+    evs.append(event(date(2026, 2, 15), "9000", direction="credit", category="salary", settlement=date(2026, 2, 23)))
+    assert _proj(evs)[0] == (date(2026, 3, 15), Decimal("9000"))
+
+
+def test_scheduled_row_counts_as_occurrence():
+    first = event(date(2026, 2, 15), "6000", direction="credit", category="salary", description="Prorated salary")
+    nxt = event(date(2026, 3, 15), "9000", direction="credit", category="salary", status="scheduled",
+                description="Next confirmed salary")
+    items, _ = build_cash_items([first, nxt], "ZAR", RD, [])
+    got = [(i.on, i.amount, i.kind) for i in sorted(items + project_all(detect_series([first, nxt], RD), RD, HORIZON, items), key=lambda i: i.on)]
+    assert got[0] == (date(2026, 3, 15), Decimal("9000"), "scheduled")
+    assert got[1][0] == date(2026, 4, 15) and got[1][2] == "projected"
+
+
+def test_foreign_salary_converted_per_occurrence():
+    from buyorwait.schemas import ExchangeRate
+    evs = [event(date(2026, m, 15), "100", direction="credit", category="salary", currency="USD") for m in (1, 2)]
+    rates = [ExchangeRate(rate_date=date(2026, 1, 15), from_currency="USD", to_currency="ZAR", rate=Decimal("18")),
+             ExchangeRate(rate_date=date(2026, 2, 15), from_currency="USD", to_currency="ZAR", rate=Decimal("17"))]
+    series = detect_series(evs, RD, "ZAR", rates)
+    got = project_all(series, RD, HORIZON, [])
+    assert got[0].amount == Decimal("1700.00")
