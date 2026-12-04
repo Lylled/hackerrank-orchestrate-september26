@@ -40,8 +40,10 @@ class _Context:
         if not more_money:
             return True
         if fact.is_unverified_claim or fact.requests_payment_from_user or fact.confidence != "high":
-            self.notes.append(f"{source}: {fact.change_type} would add money but is unverified, asks for payment "
+            note = (f"{source}: {fact.change_type} would add money but is unverified, asks for payment "
                               f"or is low-confidence; not applied")
+            if note not in self.notes:
+                self.notes.append(note)
             return False
         return True
 
@@ -106,21 +108,48 @@ def _apply_images(facts: list[tuple[ImageRef, ImageFact]], unknowns: list[Unknow
     return remaining
 
 
+def _amended_amount(fact: EvidenceFact, base: Decimal | None, since: date, source: str, ctx: _Context) -> Decimal | None:
+    if fact.new_amount is not None:
+        return ctx.home(fact.new_amount, fact.currency, since, source)
+    if fact.percent_change is not None and base is not None:
+        return round_cents(base * (1 + fact.percent_change / 100))
+    return None
+
+
+def _apply_category_total(source: str, fact: EvidenceFact, incomes: list[Series], ctx: _Context) -> None:
+    """A stated amount for an income category paid by several series (e.g. "one employment record has
+    ended; the remaining monthly salary is X") is the category total: it is projected on the latest
+    pay day only and the other series stop (safer interpretation)."""
+    since = fact.effective_date or ctx.request.request_date
+    bases = [projected_amount(s, ctx.request.request_date) for s in incomes]
+    if any(b is None for b in bases):
+        return
+    total = sum(bases, Decimal(0))
+    new = _amended_amount(fact, total, since, source, ctx)
+    if new is None or not ctx.permitted(fact, source, more_money=new > total):
+        return
+    keep = max(incomes, key=lambda s: (max(a.day for a in s.anchors), s.key))
+    keep.amount_changes.append((since, new))
+    for other in incomes:
+        if other is not keep:
+            other.ends_on = min(since, other.ends_on or since)
+
+
 def _apply_to_series(source: str, fact: EvidenceFact, series: list[Series], ctx: _Context) -> None:
     """Amendments and endings of recurring items, before projection."""
-    for s in _target_series(fact, series):
+    targets = _target_series(fact, series)
+    incomes = [s for s in targets if s.is_credit]
+    if fact.change_type in ("amount_change", "new_income_confirmed") and not fact.event_id and len(incomes) > 1:
+        _apply_category_total(source, fact, incomes, ctx)
+        targets = [s for s in targets if not s.is_credit]
+    for s in targets:
         since = fact.effective_date or ctx.request.request_date
         if fact.change_type in ("income_ended", "cancellation"):
             if ctx.permitted(fact, source, more_money=not s.is_credit):
                 s.ends_on = min(since, s.ends_on or since)
             continue
         base = projected_amount(s, ctx.request.request_date)
-        if fact.new_amount is not None:
-            new = ctx.home(fact.new_amount, fact.currency, since, source)
-        elif fact.percent_change is not None and base is not None:
-            new = round_cents(base * (1 + fact.percent_change / 100))
-        else:
-            continue
+        new = _amended_amount(fact, base, since, source, ctx)
         if new is None or base is None or new == base:
             continue
         if ctx.permitted(fact, source, more_money=(new > base) == s.is_credit):

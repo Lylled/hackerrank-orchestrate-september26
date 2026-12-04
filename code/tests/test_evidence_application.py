@@ -148,3 +148,21 @@ def test_image_filled_salary_not_projected_twice():
     out, left, _ = _run([(image("ev_pay"), payslip)], events=b0_events() + [payday])
     assert left == []
     assert _amounts(out, "salary") == {date(2026, 3, 25): 12500, date(2026, 4, 25): 12000, date(2026, 5, 25): 12000}
+
+
+def test_stated_total_salary_across_two_incomes_is_the_category_total():
+    from factories import monthly
+    second = monthly(5, [(2025, 12), (2026, 1), (2026, 2), (2026, 3)], "3000", direction="credit",
+                     category="salary", description="Second job")
+    remaining = fact("amount_change", subject_category="salary", new_amount=Decimal("12000"), confidence="low")
+    out, _, _ = _run([(msg(), remaining)], events=b0_events() + second)
+    assert _amounts(out, "salary") == {date(2026, 3, 25): 12000, date(2026, 4, 25): 12000, date(2026, 5, 25): 12000}
+
+
+def test_duplicate_notes_collapsed():
+    raise_ = fact("amount_change", subject_category="salary", new_amount=Decimal("99000"), confidence="low")
+    from factories import monthly
+    second = monthly(5, [(2025, 12), (2026, 1), (2026, 2), (2026, 3)], "3000", direction="credit",
+                     category="salary", description="Second job")
+    _, _, notes = _run([(msg(), raise_)], events=b0_events() + second)
+    assert len(notes) == 1
