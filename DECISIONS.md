@@ -58,3 +58,8 @@
 - What: request_05, request_06, request_09, request_12, request_14, request_23 (method and seed in evaluation/heldout_samples.txt). One per label group with >= 2 samples, plus a second not_affordable (largest group); 19 samples remain for development.
 - Why: implements the evaluation decision before any code exists, so the draw cannot be influenced by results.
 - Result: n/a.
+
+## 2026-12-04 — Held-out replacement: request_23 -> request_08
+- What: request_23 replaced by request_08 in evaluation/heldout_samples.txt. Continuing the same seeded sequence, the first replacement pick was request_04, which had also been inspected, so ids inspected after the draw (request_03, request_04, request_23) were excluded and the sequence gave request_08.
+- Why: request_23's labels were inspected after the draw while checking same-day ordering, so it no longer measures unseen performance. Note: during brainstorming, before the draw, explanation texts of request_01-06 were read for format (incl. held-out request_05 and request_06); judged acceptable because no design was tuned on their outcomes.
+- Result: held-out set is request_05, request_06, request_08, request_09, request_12, request_14.

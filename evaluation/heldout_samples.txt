@@ -3,9 +3,12 @@
 # (affordability_status, recommended_payment_method); random.Random(20261204) picks one
 # id from each group with >= 2 samples (groups and ids in sorted order), plus one more
 # from the largest group. The single partial_payment sample stays in development.
+# Replacement (2026-12-04): request_23 was inspected after the draw and replaced. Continuing
+# the same rng sequence over the (affordable_later, wait) group, excluding ids already picked
+# and ids inspected after the draw (request_03, request_04, request_23), gave request_08.
 request_05
 request_06
+request_08
 request_09
 request_12
 request_14
-request_23
