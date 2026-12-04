@@ -1,4 +1,5 @@
 """Constants used by the agent. Each value states why it has that value."""
+from decimal import Decimal
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +17,11 @@ MIN_OCCURRENCES_EXPENSE = 3  # two gaps are needed to call a pattern regular
 MIN_OCCURRENCES_SALARY = 2  # salary: one gap plus the employer source; still history-supported
 ACTIVE_WITHIN_CADENCES = 1.5  # a series that skipped more than one cycle is treated as ended
 RECENT_WINDOW_DAYS = 90  # C1/B1 "recent": the same length as the forecast window
+# B1: pay whose recent amounts differ by more than a quarter (gig payouts, commission) is variable,
+# not dependable salary; normal overtime or tax changes stay inside the band. Needs 3 amounts,
+# so a prorated first salary next to a full one is not called variable.
+INCOME_STABILITY_RATIO = Decimal("1.25")
+INCOME_STABILITY_MIN_AMOUNTS = 3
 
 MAX_SPENDING_CHANGES = 3  # spec: up to three changes
 

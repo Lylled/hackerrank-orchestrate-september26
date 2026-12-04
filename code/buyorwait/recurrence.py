@@ -182,11 +182,17 @@ def _recent_amounts(series: Series, request_date: date) -> list[Decimal]:
 
 
 def projected_amount(series: Series, request_date: date) -> Decimal | None:
-    """B1: salary uses the lowest recent amount; C1: debits use the highest recent amount."""
+    """B1: salary uses the lowest recent amount, and variable pay is not projected; C1: debits use
+    the highest recent amount."""
     amounts = _recent_amounts(series, request_date)
     if not amounts:
         return None
-    return min(amounts) if series.is_credit else max(amounts)
+    if not series.is_credit:
+        return max(amounts)
+    if (len(amounts) >= config.INCOME_STABILITY_MIN_AMOUNTS
+            and max(amounts) > min(amounts) * config.INCOME_STABILITY_RATIO):
+        return None
+    return min(amounts)
 
 
 def add_months(anchor: date, months: int) -> date:

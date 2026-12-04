@@ -7,14 +7,14 @@ schema-bound facts, which the code then checks and applies.
 ## Setup
 
 - Python 3.12 or newer (the code uses PEP 695 generics).
-- From the repository root:
+- From the repository root (`code/requirements.txt` is the same file, so the code package installs on its own):
 
 ```bash
 pip install -r requirements.txt
 ```
 
   Dependencies: `anthropic` (Claude API SDK), `pydantic` (schemas and validation), `pytest` (tests).
-- Environment variable (see `.env.example`). It is read from the environment only and never logged:
+- Environment variable (see `.env.example`, also copied into `code/`). It is read from the environment only and never logged:
   - `BUYORWAIT_ANTHROPIC_API_KEY`: Anthropic API key used for message and image extraction.
 
 ## Run
@@ -75,7 +75,8 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
    first, then per description.
    - A series needs 3 occurrences (salary 2) and must be active within 1.5 cadences.
    - Projected debits use the highest recent amount; salary uses the lowest.
-   - Only salary is projected as future income.
+   - Only salary is projected as future income, and only when it is steady: if 3 or more recent
+     payments differ by more than 25% (gig payouts, commission), the series is not projected.
 4. **Evidence** (`evidence_extraction.py`, `evidence_application.py`):
    - A deterministic gate (`safety_gate.py`, English and Indonesian injection patterns) runs before
      any model call.
@@ -124,6 +125,7 @@ The full log, with measured results, is in `DECISIONS.md` at the repository root
   not detected, so that spending is not reserved.
 - Projected amounts (highest recent debit, lowest recent salary) are a conservative approximation.
   They rarely match the samples' exact `amount_safe_to_pay`.
-- Variable income other than salary is never projected.
+- Variable income is never projected: income in another category, or salary whose recent payments
+  differ by more than 25%.
 - A stated income total that covers several pay series is placed on the latest pay day; which
   income ended is not identified.

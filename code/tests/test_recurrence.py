@@ -43,6 +43,22 @@ def test_ec11_lowest_recent_salary():
     assert _proj(evs)[0] == (date(2026, 3, 25), Decimal("11400"))
 
 
+def test_variable_income_is_not_projected():
+    """Pay that swings by more than a quarter between payments (gig payouts, commission) is not
+    dependable income, even when it is categorised as salary."""
+    amounts = ["74000", "41000", "62000", "83000"]
+    evs = [event(date(2026, 2, 16) + timedelta(days=7 * k), a, direction="credit", category="salary",
+                 description=f"Platform payout {k}") for k, a in enumerate(amounts)]
+    assert _proj(evs) == []
+
+
+def test_two_differing_salaries_are_still_projected():
+    """A prorated first salary next to a full one is too little history to call the pay variable."""
+    evs = [event(date(2026, 1, 25), "6000", direction="credit", category="salary"),
+           event(date(2026, 2, 25), "12000", direction="credit", category="salary")]
+    assert _proj(evs)[0] == (date(2026, 3, 25), Decimal("6000"))
+
+
 def test_c1_variable_debit_uses_recent_max():
     amounts = ["700", "950", "820", "610"]
     evs = [event(date(2026, 2, 9) + timedelta(days=7 * k), a, category="groceries",
