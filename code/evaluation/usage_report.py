@@ -1,7 +1,9 @@
 """Build evaluation/usage_report.md from the LLM call log of one run.
 
-Usage: python code/evaluation/usage_report.py runs/<timestamp>-run [--requests N]
-Tokens are summed from the API usage fields recorded per call; cache hits made no API call and count 0."""
+Usage: python code/evaluation/usage_report.py runs/<timestamp>-run [--output-run runs/<timestamp>-run]
+Tokens are summed from the API usage fields recorded per call; cache hits made no API call and count 0.
+--output-run names a later run that wrote output.csv from the first run's cached responses; the report
+checks that it made no API call and used exactly the first run's responses, and says so."""
 import argparse
 import csv
 import json
@@ -41,7 +43,21 @@ def summarize(calls: list[dict], requests: int) -> dict:
     return {"per_model": dict(per_model), "total": total, "requests": requests}
 
 
-def render(summary: dict, run_dir: Path) -> str:
+def _load(run_dir: Path) -> list[dict]:
+    return [json.loads(line) for line in (run_dir / "llm_calls.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def replay_note(calls: list[dict], replay: list[dict], replay_dir: Path) -> str:
+    api_calls = sum(not c.get("cached") for c in replay)
+    same = {c["cache_key"] for c in replay} == {c["cache_key"] for c in calls}
+    if api_calls or not same:
+        raise SystemExit(f"{replay_dir.name} is not a pure replay of the recorded run "
+                         f"({api_calls} API calls, same responses: {same})")
+    return (f"- `output.csv` was written by run `{replay_dir.name}` with the final code from this run's cached "
+            f"model responses: {len(replay)} cache hits, 0 API calls, the same responses.")
+
+
+def render(summary: dict, run_dir: Path, note: str | None = None) -> str:
     total, n = summary["total"], summary["requests"]
     tokens = total["input"] + total["output"]
     lines = [
@@ -52,6 +68,7 @@ def render(summary: dict, run_dir: Path) -> str:
         "- The model only extracts facts from messages and images; every decision is computed in code.",
         "  Requests without messages or images need no model call.",
         "- Output tokens include the model's thinking tokens (billed as output).",
+        *([note] if note else []),
         "",
         "## Per model",
         "",
@@ -86,12 +103,14 @@ def render(summary: dict, run_dir: Path) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run_dir", type=Path)
+    parser.add_argument("--output-run", type=Path)
     parser.add_argument("--requests-csv", type=Path, default=CODE_DIR.parent / "dataset" / "requests.csv")
     args = parser.parse_args()
-    calls = [json.loads(line) for line in (args.run_dir / "llm_calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    calls = _load(args.run_dir)
+    note = replay_note(calls, _load(args.output_run), args.output_run) if args.output_run else None
     with args.requests_csv.open(encoding="utf-8", newline="") as handle:
         requests = sum(1 for _ in csv.DictReader(handle))
-    REPORT.write_text(render(summarize(calls, requests), args.run_dir), encoding="utf-8")
+    REPORT.write_text(render(summarize(calls, requests), args.run_dir, note), encoding="utf-8")
     print(f"wrote {REPORT}")
 
 

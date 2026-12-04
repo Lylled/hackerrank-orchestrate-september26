@@ -47,7 +47,7 @@ Input files used: `financial_profiles.csv`, `financial_events.csv`, `exchange_ra
 python code/evaluation/main.py --split dev
 python code/evaluation/main.py --split heldout
 python code/evaluation/main.py --split edge
-python code/evaluation/usage_report.py runs/<timestamp>-run
+python code/evaluation/usage_report.py runs/<timestamp>-run [--output-run runs/<timestamp>-run]
 cd code && python -m pytest -q
 ```
 
@@ -55,7 +55,7 @@ cd code && python -m pytest -q
 - `edge` runs the synthetic cases in `code/tests/fixtures/`.
 - The runner scores every output field and checks that each amount and date in the explanation
   appears in the row or the request. It prints the difference from the previous report of the same split.
-- `usage_report.py` writes `code/evaluation/usage_report.md` from a run's call log.
+- `usage_report.py` writes `code/evaluation/usage_report.md` from a run's call log; `--output-run` checks that a later run wrote `output.csv` purely from that run's cached responses (0 API calls) and says so.
 
 ## Architecture
 
