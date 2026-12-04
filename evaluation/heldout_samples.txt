@@ -1,0 +1,11 @@
+# Held-out sample request_ids: not used while tuning; evaluated only at milestones.
+# Drawn once on 2026-12-04, before any solution code existed: samples grouped by
+# (affordability_status, recommended_payment_method); random.Random(20261204) picks one
+# id from each group with >= 2 samples (groups and ids in sorted order), plus one more
+# from the largest group. The single partial_payment sample stays in development.
+request_05
+request_06
+request_09
+request_12
+request_14
+request_23
