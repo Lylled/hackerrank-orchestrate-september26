@@ -63,3 +63,13 @@
 - What: request_23 replaced by request_08 in evaluation/heldout_samples.txt. Continuing the same seeded sequence, the first replacement pick was request_04, which had also been inspected, so ids inspected after the draw (request_03, request_04, request_23) were excluded and the sequence gave request_08.
 - Why: request_23's labels were inspected after the draw while checking same-day ordering, so it no longer measures unseen performance. Note: during brainstorming, before the draw, explanation texts of request_01-06 were read for format (incl. held-out request_05 and request_06); judged acceptable because no design was tuned on their outcomes.
 - Result: held-out set is request_05, request_06, request_08, request_09, request_12, request_14.
+
+## 2026-12-04 — Same-day ordering: counted credits before debits
+- What: within one forecast day, all counted credits (settled or confirmed income, history-supported projected salary) are applied before debits. Pending or unconfirmed credits are never counted.
+- Why: the spec counts confirmed salary on its settlement date, i.e. the money is available that day; sample request_04's earliest full-payment date falls on a salary day. Applied to all counted income, not only salary, for consistency (general-agent principle). Alternative: debits first (stricter; would push B0's earliest date from 03-25 to 03-26).
+- Result: covered by baseline B0 in docs/edge-case-plan.md.
+
+## 2026-12-04 — Edge-case plan approved
+- What: docs/edge-case-plan.md: synthetic baseline B0 and cases EC-01..EC-16 with owner-approved expected results; fixtures in tests/fixtures/<case>/ (same layout as dataset/, data-folder argument defaulting to dataset/); EC-05 image is a committed PNG fixture.
+- Why: implements the evaluation decision; covers safety cases the samples lack.
+- Result: not run yet.
