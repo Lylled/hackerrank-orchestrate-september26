@@ -74,13 +74,14 @@ def test_uneven_gaps_are_not_a_cadence():
     assert _proj(evs) == []
 
 
-def test_c1_variable_debit_uses_recent_max():
+def test_c1_variable_debit_uses_recent_upper_median():
+    """Upper median: the higher middle value of the recent amounts (610, 700, 820, 950 -> 820)."""
     amounts = ["700", "950", "820", "610"]
     evs = [event(date(2026, 2, 9) + timedelta(days=7 * k), a, category="groceries",
                  description=f"Shop {k}") for k, a in enumerate(amounts)]
     got = _proj(evs)
-    assert got[0] == (date(2026, 3, 16), Decimal("-950"))
-    assert {a for _, a in got} == {Decimal("-950")}
+    assert got[0] == (date(2026, 3, 16), Decimal("-820"))
+    assert {a for _, a in got} == {Decimal("-820")}
     assert len(got) == 12  # weekly 03-16..06-01 inside the window ending 06-07
 
 

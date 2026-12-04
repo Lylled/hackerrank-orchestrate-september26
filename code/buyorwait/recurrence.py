@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
-from statistics import median
+from statistics import median, median_high
 from typing import Literal
 
 from buyorwait import config
@@ -194,12 +194,13 @@ def _recent_amounts(series: Series, request_date: date) -> list[Decimal]:
 
 def projected_amount(series: Series, request_date: date) -> Decimal | None:
     """B1: salary uses the lowest recent amount, and variable pay is not projected; C1: debits use
-    the highest recent amount."""
+    the upper median of recent amounts (a real past amount, never below the median; owner's choice
+    over the highest amount, which was stricter than the samples' answers)."""
     amounts = _recent_amounts(series, request_date)
     if not amounts:
         return None
     if not series.is_credit:
-        return max(amounts)
+        return median_high(amounts)
     if (len(amounts) >= config.INCOME_STABILITY_MIN_AMOUNTS
             and max(amounts) > min(amounts) * config.INCOME_STABILITY_RATIO):
         return None

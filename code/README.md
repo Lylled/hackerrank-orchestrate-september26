@@ -75,7 +75,8 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
    days, fortnightly …) or on the same day of every month, found per category
    first, then per description.
    - A series needs 3 occurrences (salary 2) and must be active within 1.5 cadences.
-   - Projected debits use the highest recent amount; salary uses the lowest.
+   - Projected debits use the upper median of recent amounts (the higher middle value, never below
+     the median); salary uses the lowest.
    - Only salary is projected as future income, and only when it is steady: if 3 or more recent
      payments differ by more than 25% (gig payouts, commission), the series is not projected.
 4. **Evidence** (`evidence_extraction.py`, `evidence_application.py`):
@@ -124,8 +125,9 @@ The full log, with measured results, is in `DECISIONS.md` at the repository root
 
 - Irregular spending (no steady gap and not monthly) is not detected as recurring, so it is not
   reserved.
-- Projected amounts (highest recent debit, lowest recent salary) are a conservative approximation.
-  They rarely match the samples' exact `amount_safe_to_pay`.
+- Projected amounts (upper median of recent debits, lowest recent salary) are an approximation.
+  They rarely match the samples' exact `amount_safe_to_pay`; an unusually large next bill is not
+  fully reserved.
 - Variable income is never projected: income in another category, or salary whose recent payments
   differ by more than 25%.
 - A stated income total that covers several pay series is placed on the latest pay day; which
