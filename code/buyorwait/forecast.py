@@ -105,8 +105,9 @@ def earliest_full_payment_date(fc: Forecast, amount: Decimal) -> date | None:
 
 def _unconverted_notes(series: list[Series], request_date: date) -> list[str]:
     """One review note per past row whose amount could not be converted and was not filled by evidence.
-    A row still to be paid (scheduled, including on request_date) is not past: it goes through the
-    unknown-amount path instead."""
+    A scheduled row due on or after request_date is not past (it is an unknown amount in the window
+    instead); an overdue scheduled row, dated before request_date, is noted because it falls before
+    the window and this note is its only trace."""
     notes = []
     for s in series:
         for e in s.events:

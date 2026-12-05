@@ -31,12 +31,16 @@ class _Context:
         self.horizon_end = request.request_date + timedelta(days=config.FORECAST_DAYS - 1)
         self.notes: list[str] = []
 
-    def home(self, amount: Decimal, currency: str | None, on: date, source: str) -> Decimal | None:
+    def note(self, text: str) -> None:
+        """A review note, written once even when one fact touches several series."""
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def home(self, amount: Decimal, currency: str, on: date, source: str) -> Decimal | None:
         """Image amounts: callers pass the image's currency or, when it gives none, the linked event's."""
-        currency = currency or self.home_ccy
         value = convert(amount, currency, self.home_ccy, on, self.rates)
         if value is None:
-            self.notes.append(f"{source}: no exchange rate for {currency} on {on}; evidence not applied")
+            self.note(f"{source}: no exchange rate for {currency} on {on}; evidence not applied")
         return value
 
     def record(self, event_id: str | None) -> list[Record]:
@@ -56,7 +60,7 @@ class _Context:
             currency = fact.currency or currency
             value = convert(fact.new_amount, currency, self.home_ccy, on, self.rates)
             if value is None:
-                self.notes.append(f"{source}: no exchange rate for {currency} on {on}; evidence not applied")
+                self.note(f"{source}: no exchange rate for {currency} on {on}; evidence not applied")
                 return None
             readings.append(value)
         return min(readings) if credit else max(readings)
@@ -66,10 +70,8 @@ class _Context:
         if not more_money:
             return True
         if fact.is_unverified_claim or fact.requests_payment_from_user or fact.confidence != "high":
-            note = (f"{source}: {fact.change_type} would add money but is unverified, asks for payment "
-                              f"or is low-confidence; not applied")
-            if note not in self.notes:
-                self.notes.append(note)
+            self.note(f"{source}: {fact.change_type} would add money but is unverified, asks for payment "
+                      f"or is low-confidence; not applied")
             return False
         return True
 
@@ -180,6 +182,7 @@ def _apply_to_series(source: str, fact: EvidenceFact, series: list[Series], ctx:
     # A currency-less amount matched by category to several series is one statement: it gets one
     # (safest) reading across their currencies, not a different reading per series.
     shared = [_series_record(fact, s) for s in targets] if not fact.currency and not fact.event_id else None
+    named = ctx.record(fact.event_id)  # a named event outside the series (e.g. a one-off row)
     for s in targets:
         since = fact.effective_date or ctx.request.request_date
         if fact.change_type in ("income_ended", "cancellation"):
@@ -187,7 +190,9 @@ def _apply_to_series(source: str, fact: EvidenceFact, series: list[Series], ctx:
                 s.ends_on = min(since, s.ends_on or since)
             continue
         base = projected_amount(s, ctx.request.request_date)
-        new = _amended_amount(fact, base, shared or [_series_record(fact, s)], since, source, ctx, s.is_credit)
+        in_series = any(e.event_id == fact.event_id for e in s.events)
+        records = [_series_record(fact, s)] if in_series else named or shared or [_series_record(fact, s)]
+        new = _amended_amount(fact, base, records, since, source, ctx, s.is_credit)
         if new is None or base is None or new == base:
             continue
         if ctx.permitted(fact, source, more_money=(new > base) == s.is_credit):
@@ -272,12 +277,12 @@ def _new_expense_items(source: str, fact: EvidenceFact, ctx: _Context) -> list[C
 
 
 def apply_evidence(items: list[CashItem], series: list[Series], unknowns: list[UnknownAmount], facts: list[Fact],
-                   request: Request, home_ccy: str, rates: list[ExchangeRate], events: dict[str, Event] | None = None
+                   request: Request, home_ccy: str, rates: list[ExchangeRate], events: dict[str, Event]
                    ) -> tuple[list[CashItem], list[Series], list[UnknownAmount], list[str]]:
     """Returns the full item list (including projections), the amended series, the amounts that are
     still unknown, and review notes. `events` (event_id -> row) gives the currency and settlement
     date of the records that message amounts change."""
-    ctx = _Context(request, home_ccy, rates, events or {})
+    ctx = _Context(request, home_ccy, rates, events)
     known = sorted((f for f in facts if _known_by(f[0], request)), key=lambda f: (_timestamp(f[0]), _source_id(f[0])))
     images = [(s, f) for s, f in known if isinstance(f, ImageFact)]
     messages = [(s, f) for s, f in known if isinstance(f, EvidenceFact)]

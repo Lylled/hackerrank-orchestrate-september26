@@ -151,3 +151,15 @@
 - What: when a category-level fixed-gap series splits by description into 2+ groups that are each regular on their own, the per-description series are used (`recurrence._regular_descriptions`). Otherwise the category series stays (groceries at changing shops; a bill with fewer than 3 occurrences).
 - Options measured over every request's history (684 category-level fixed-gap groups): A monthly clusters before fixed gaps would change 97 groups (10-day grocery habits; rejected, undoes 3b); B (chosen) changes 0; C currency in the grouping key changes 0 but leaves the same-currency mismatch and could stop reserving a category paid irregularly in two currencies.
 - Result: tests 165 -> 169 (two bills split, stop touches one bill, per-bill currency, rotating-merchant groceries stay one series). Dev, edge and full runs, with and without the model (0 live calls), unchanged versus e4752f1.
+
+## 2026-12-05 — Diff review of D1-D6 and the two-bill fix: R1-R6 (owner: 1a, keep the skip rule)
+- Review: Goldfish diff review of e4752f1 and 3b2d46f (1 P2, 5 P3). New tests were confirmed to fail on the old code; D1 changed no behavior; the two-bill split changes no dataset request.
+- What:
+  - R1 (P2, owner chose 1a): the per-description split applies to bills (debits) only. Found: renamed variable pay (14-day payouts 9000/15000/8000/16000, then 8500/8600 under a new description) was split, the last two payments became a series too short for the 25% variability check, and 8500 was projected as income. Rejected: 1b (at least 3 payments per split group).
+  - R2: a fact naming an event outside the target series reads a currency-less amount in that event's currency.
+  - R3: docstring only: an overdue scheduled row is noted because it falls before the window.
+  - R4: test for the no-rate branch; each review note is written once. Rule kept (owner): any missing reading skips the whole message amount.
+  - R5: two tests the plan asked for (amendment on one split bill; confirmed income linked to an event with no matching item).
+  - R6: dead None fallback removed from image conversion; `apply_evidence` needs the event rows; README states the settlement-date rule for message amounts with a stated currency too.
+  - Contested and accepted: the profile-guard test in the eval stays as a crash-regression guard.
+- Result: tests 169 -> 175. Dev, edge and full runs with and without the model (0 live calls) unchanged versus 3b2d46f.

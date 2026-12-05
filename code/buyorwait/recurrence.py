@@ -191,7 +191,10 @@ def _detect_group(events: list[Event], key: tuple[str, str, str], request_date: 
         return None
     cadence = _fixed_gap_cadence([e.event_date for e in events])
     if cadence:
-        separate = _regular_descriptions(events, key, request_date) if not description else None
+        # Bills only: income keeps the merged series, so its variability check (B1) still sees every
+        # payment when a payroll description changes.
+        split = not description and direction == "debit"
+        separate = _regular_descriptions(events, key, request_date) if split else None
         if separate is not None:
             return separate
         return [_make_series(key, events, cadence)] if _is_active(events[-1].event_date, cadence, request_date) else []

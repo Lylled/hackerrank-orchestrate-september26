@@ -257,3 +257,12 @@ def test_weekly_groceries_with_rotating_merchants_stay_one_series():
            for k, shop in enumerate(shops)]
     series = [s for s in detect_series(evs, RD) if s.category == "groceries"]
     assert [(s.key, s.cadence) for s in series] == [(("groceries", "", "debit"), 7)]
+
+
+def test_renamed_variable_pay_is_not_split_into_projected_income():
+    rd = date(2026, 3, 13)
+    amounts = ["9000", "15000", "8000", "16000", "8500", "8600"]
+    evs = [event(date(2026, 1, 1) + timedelta(days=14 * k), a, direction="credit", category="salary",
+                 description="ACME payroll" if k < 4 else "ACME Ltd payroll") for k, a in enumerate(amounts)]
+    items = project_all(detect_series(evs, rd), rd, HORIZON, [])
+    assert [i for i in items if i.category == "salary"] == []

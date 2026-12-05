@@ -85,7 +85,7 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
      the median); salary uses the lowest.
    - Only salary is projected as future income, and only when it is steady: if 3 or more recent
      payments differ by more than 25% (gig payouts, commission), the series is not projected.
-   - Several bills in one category that each recur on their own (e.g. one on the 5th, one on the
+   - Several bills (debits) in one category that each recur on their own (e.g. one on the 5th, one on the
      20th) stay separate series, even though together they show a steady gap; a category whose
      descriptions are not regular on their own (groceries at changing shops) stays one series.
    - A monthly bill paid on the 1st one month and the 30th or 31st another is one series, when the
@@ -106,9 +106,9 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
      and not asking the user for money.
    - Images fill blank amounts, using the late amount when the payment date is after the printed
      due date. An image amount without a currency is taken in the event's currency.
-   - A message amount without a currency is read in the currency of the record it changes (the
-     named event, the series, the payment, or the income it confirms), at that record's
-     settlement date. If it could belong to records in different currencies, the safer reading
+   - A message amount is converted at the settlement date of the record it changes (the named
+     event, the series, the payment, or the income it confirms). Without a currency it is read in
+     that record's currency. If it could belong to records in different currencies, the safer reading
      is used: the lowest for income, the highest for a debit.
    - Messages sent after `request_date` are ignored.
 5. **Forecast** (`forecast.py`): daily balances over 90 days (`request_date` to day 89),

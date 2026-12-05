@@ -38,7 +38,7 @@ def _run(facts, items=None, unknowns=None, events=None, request=REQUEST):
     base_items, base_unknowns = build_cash_items(events, "ZAR", request.request_date, [])
     series = detect_series(events, request.request_date, "ZAR", [])
     out, _, left, notes = apply_evidence(base_items + (items or []), series, base_unknowns + (unknowns or []),
-                                         facts, request, "ZAR", [])
+                                         facts, request, "ZAR", [], {e.event_id: e for e in events})
     return out, left, notes
 
 
@@ -379,3 +379,50 @@ def test_currency_less_confirmed_income_uses_the_replaced_income_currency():
     out, _, _, _ = _run_with_rates([(msg(), confirmed)], rent + usd_pay, _rates("USD", "18", days))
     assert {i.on: i.amount for i in out if i.amount > 0 and i.on == date(2026, 3, 25)} == {
         date(2026, 3, 25): Decimal("19800")}
+
+
+def test_fact_naming_a_one_off_event_reads_the_amount_in_that_events_currency():
+    from factories import event, monthly
+    local = monthly(12, [(2025, 12), (2026, 1), (2026, 2)], "100", category="software", description="Accounting app")
+    one_off = event(date(2026, 2, 5), "40", category="software", currency="USD", description="Plugin",
+                    event_id="ev_plugin")
+    change = fact("amount_change", event_id="ev_plugin", subject_category="software", new_amount=Decimal("120"),
+                  effective_date=date(2026, 3, 1))
+    out, _, _, _ = _run_with_rates([(msg(related="ev_plugin"), change)], b0_events() + local + [one_off],
+                                   _rates("USD", "18", [date(2026, 2, 5)]))
+    assert set(_projected(out, "software").values()) == {Decimal("-2160")}
+
+
+def test_message_amount_without_a_rate_is_not_applied_and_noted_once():
+    from factories import monthly
+    local = monthly(12, [(2025, 12), (2026, 1), (2026, 2)], "100", category="software", description="Accounting app")
+    change = fact("amount_change", subject_category="software", new_amount=Decimal("500"),
+                  effective_date=date(2026, 3, 1))
+    out, _, _, notes = _run_with_rates([(msg(), change)], b0_events() + _usd_cloud() + local,
+                                       _rates("USD", "18", USD_DAYS[:2]))  # no rate for the latest cloud row
+    assert set(_projected(out, "software").values()) == {Decimal("-180"), Decimal("-100")}  # both unchanged
+    assert len([n for n in notes if "evidence not applied" in n]) == 1
+
+
+def test_currency_less_amendment_on_one_split_bill_uses_that_bills_currency():
+    from factories import monthly
+    months = [(2025, 12), (2026, 1), (2026, 2)]
+    cloud = monthly(5, months, "10", category="software", description="Cloud plan", currency="USD")
+    books = monthly(20, months, "100", category="software", description="Accounting app")
+    change = fact("amount_change", event_id=cloud[-1].event_id, new_amount=Decimal("12"),
+                  effective_date=date(2026, 3, 1))
+    out, _, _, _ = _run_with_rates([(msg(related=cloud[-1].event_id), change)], b0_events() + cloud + books,
+                                   _rates("USD", "18", USD_DAYS))
+    projected = _projected(out, "software")
+    assert projected[date(2026, 4, 5)] == Decimal("-216") and projected[date(2026, 3, 20)] == Decimal("-100")
+
+
+def test_confirmed_income_linked_to_an_event_uses_its_currency_when_nothing_matches():
+    from factories import event
+    bonus_row = event(date(2026, 2, 15), "500", direction="credit", status="settled", category="consulting",
+                      currency="USD", event_id="ev_consult")
+    confirmed = fact("new_income_confirmed", event_id="ev_consult", subject_category="consulting",
+                     new_amount=Decimal("600"), effective_date=date(2026, 4, 15))
+    out, _, _, _ = _run_with_rates([(msg(), confirmed)], b0_events() + [bonus_row],
+                                   _rates("USD", "18", [date(2026, 2, 15)]))
+    assert [(i.on, i.amount) for i in out if i.category == "consulting"] == [(date(2026, 4, 15), Decimal("10800"))]
