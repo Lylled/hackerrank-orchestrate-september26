@@ -61,7 +61,9 @@ def build_cash_items(
     """Rules in order: drop failed/cancelled/unrealized/non-cash rows and pending credits
     (spec: ignore pending credits, failed or cancelled transactions, unrealized investments);
     drop duplicates; reserve pending debits on request_date (6.3: reserve pending debits);
-    scheduled rows and settled rows dated after request_date count on their settlement date.
+    scheduled rows and settled rows dated after request_date count on their settlement date; an
+    overdue scheduled debit (dated before request_date) is reserved on request_date, an overdue
+    scheduled credit is not counted.
     Blank amounts or missing rates become UnknownAmount (never zero)."""
     by_id = {e.event_id: e for e in events}
     items: list[CashItem] = []
@@ -75,8 +77,13 @@ def build_cash_items(
             continue
         if row.status == "settled" and row.cash_date <= request_date:
             continue
+        overdue = row.status == "scheduled" and row.cash_date < request_date
+        if overdue and row.direction == "credit":
+            continue  # an overdue credit has not arrived: not counted until it settles
         if row.status == "pending":
             on, kind = request_date, "pending_debit"
+        elif overdue:
+            on, kind = request_date, "scheduled"  # an overdue bill is still owed: reserved today
         else:
             on, kind = row.cash_date, ("scheduled" if row.status == "scheduled" else "settled")
         if row.amount is None:

@@ -426,3 +426,24 @@ def test_confirmed_income_linked_to_an_event_uses_its_currency_when_nothing_matc
     out, _, _, _ = _run_with_rates([(msg(), confirmed)], b0_events() + [bonus_row],
                                    _rates("USD", "18", [date(2026, 2, 15)]))
     assert [(i.on, i.amount) for i in out if i.category == "consulting"] == [(date(2026, 4, 15), Decimal("10800"))]
+
+
+def test_named_one_off_in_another_currency_takes_the_safer_income_reading():
+    from factories import event
+    bonus = event(date(2026, 2, 10), "500", direction="credit", category="salary", currency="USD",
+                  description="Signing bonus", event_id="ev_bonus")
+    change = fact("amount_change", event_id="ev_bonus", subject_category="salary", new_amount=Decimal("13000"),
+                  effective_date=date(2026, 3, 1))
+    out, _, _, _ = _run_with_rates([(msg(related="ev_bonus"), change)], b0_events() + [bonus],
+                                   _rates("USD", "18", [date(2026, 2, 10)]))
+    assert set(_projected(out, "salary", credit=True).values()) == {Decimal("13000")}  # not 234,000
+
+
+def test_overdue_scheduled_row_without_rate_gets_no_past_amount_note():
+    from factories import event
+    subs = _eur_subscription()
+    overdue = event(date(2026, 3, 1), "10", status="scheduled", category="streaming", currency="EUR",
+                    description="Video streaming", event_id="ev_overdue")
+    _, _, unknowns, notes = _forecast(b0_events() + subs + [overdue], _eur_rates(EUR_DAYS))
+    assert ("ev_overdue", REQUEST.request_date) in [(u.event_id, u.on) for u in unknowns]
+    assert not any(n.startswith("ev_overdue") for n in notes)

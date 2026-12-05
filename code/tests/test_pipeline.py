@@ -281,3 +281,14 @@ def test_eval_context_survives_a_request_without_profile(tmp_path):
     _append(data / "requests.csv", 'request_x,user_missing,2026-03-10,purchase,100,2026-04-10,false,"?"')
     context = _eval_runner()._context(data, "requests.csv")
     assert set(context) == {"request_b0", "request_x"}
+
+
+def test_overdue_scheduled_bill_without_rate_takes_fallback_citing_its_due_date(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "financial_events.csv", "ev_old,user_b0,expense,Software licence,software,debit,40,USD,"
+                                           "2026-03-05,2026-03-05,scheduled,,fixed,")
+    out = tmp_path / "output.csv"
+    run(data, out, use_model=False, run_dir=tmp_path / "run")
+    row = _rows(out)[0]
+    assert row["recommended_payment_method"] == "not_recommended"
+    assert "software licence due 5 March 2026" in row["decision_explanation"]

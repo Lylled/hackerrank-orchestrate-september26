@@ -163,3 +163,9 @@
   - R6: dead None fallback removed from image conversion; `apply_evidence` needs the event rows; README states the settlement-date rule for message amounts with a stated currency too.
   - Contested and accepted: the profile-guard test in the eval stays as a crash-regression guard.
 - Result: tests 169 -> 174. Dev, edge and full runs with and without the model (0 live calls) unchanged versus 3b2d46f.
+
+## 2026-12-05 — Diff review of R1-R6: S1-S3 (owner: fix both findings; overdue rows option a)
+- S1 (P2): R2 read a currency-less amount only in the named one-off row's currency; with a ZAR salary and a named USD bonus, a "salary is now 13000" message projected 234,000 ZAR a month. Now the named row's record is weighed against the series' own record and the safer reading wins (lowest income, highest debit).
+- S2 (P3): "past amount not used" notes only for settled rows; scheduled and pending rows go through the unknown-amount path (the R3 docstring was wrong).
+- S3 (owner chose a, found while checking S2; pre-existing): a scheduled row dated before request_date fell outside the 90-day window and was neither reserved nor flagged. Now an overdue scheduled debit is reserved on request_date (like a pending debit, converted at its own settlement date) and an overdue scheduled credit is not counted until it settles; with an unknown amount the debit takes the existing fallback, citing its due date. Rejected: (b) documenting it as a limitation. Dataset: 0 overdue scheduled or pending rows for any request.
+- Result: tests 174 -> 180. Dev, edge and full runs with and without the model (0 live calls) unchanged versus 91b5bea.

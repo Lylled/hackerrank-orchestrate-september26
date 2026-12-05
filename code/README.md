@@ -73,7 +73,8 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
    - Settled history is already in the balance.
    - Pending debits are reserved on `request_date`.
    - Pending credits, failed and cancelled rows, unrealized values and duplicates are ignored.
-   - Scheduled rows count on their settlement date.
+   - Scheduled rows count on their settlement date. An overdue scheduled debit (dated before
+     `request_date`) is reserved on `request_date`; an overdue scheduled credit is not counted.
    - Foreign amounts are converted at the dated rate (`money.py`).
    - A blank amount or a missing rate becomes an *unknown amount*, never zero. It keeps the event's
      currency and settlement date, so evidence that fills it is converted correctly.

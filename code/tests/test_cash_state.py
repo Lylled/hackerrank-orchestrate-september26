@@ -72,3 +72,23 @@ def test_blank_amount_reported_unknown():
     items, unknown = build_cash_items([bill], "ZAR", RD, [])
     assert items == []
     assert unknown[0].event_id == bill.event_id and unknown[0].reason == "blank_amount"
+
+
+def test_overdue_scheduled_debit_is_reserved_on_request_date():
+    usd = [ExchangeRate(rate_date=date(2026, 3, 5), from_currency="USD", to_currency="ZAR", rate=Decimal("18"))]
+    evs = [event(date(2026, 3, 5), "40", status="scheduled", category="software", currency="USD")]
+    items, unknown = build_cash_items(evs, "ZAR", RD, usd)
+    assert [(i.on, i.amount) for i in items] == [(RD, Decimal("-720"))]
+    assert unknown == []
+
+
+def test_overdue_scheduled_credit_is_not_counted():
+    evs = [event(date(2026, 3, 5), "900", direction="credit", status="scheduled", category="refund_due")]
+    assert build_cash_items(evs, "ZAR", RD, []) == ([], [])
+
+
+def test_overdue_scheduled_debit_without_rate_is_unknown_on_request_date():
+    evs = [event(date(2026, 3, 5), "40", status="scheduled", category="software", currency="USD",
+                 event_id="ev_overdue")]
+    _, unknown = build_cash_items(evs, "ZAR", RD, [])
+    assert [(u.event_id, u.on, u.rate_date) for u in unknown] == [("ev_overdue", RD, date(2026, 3, 5))]

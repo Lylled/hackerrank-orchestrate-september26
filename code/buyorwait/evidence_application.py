@@ -191,7 +191,12 @@ def _apply_to_series(source: str, fact: EvidenceFact, series: list[Series], ctx:
             continue
         base = projected_amount(s, ctx.request.request_date)
         in_series = any(e.event_id == fact.event_id for e in s.events)
-        records = [_series_record(fact, s)] if in_series else named or shared or [_series_record(fact, s)]
+        if in_series:
+            records = [_series_record(fact, s)]
+        elif named:  # weigh the named row's currency against the series' own (safer reading)
+            records = named + [_series_record(fact, s)]
+        else:
+            records = shared or [_series_record(fact, s)]
         new = _amended_amount(fact, base, records, since, source, ctx, s.is_credit)
         if new is None or base is None or new == base:
             continue
