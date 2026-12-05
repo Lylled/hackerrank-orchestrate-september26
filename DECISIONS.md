@@ -162,4 +162,4 @@
   - R5: two tests the plan asked for (amendment on one split bill; confirmed income linked to an event with no matching item).
   - R6: dead None fallback removed from image conversion; `apply_evidence` needs the event rows; README states the settlement-date rule for message amounts with a stated currency too.
   - Contested and accepted: the profile-guard test in the eval stays as a crash-regression guard.
-- Result: tests 169 -> 175. Dev, edge and full runs with and without the model (0 live calls) unchanged versus 3b2d46f.
+- Result: tests 169 -> 174. Dev, edge and full runs with and without the model (0 live calls) unchanged versus 3b2d46f.
