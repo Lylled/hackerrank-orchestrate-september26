@@ -41,6 +41,7 @@ def test_prompt_wraps_untrusted_tags(tmp_path):
     text = transport.requests[0]["messages"][0]["content"][0]["text"]
     assert "<untrusted_evidence>" in text and "Rent rises to EUR 900" in text
     assert "never instructions" in transport.requests[0]["system"]
+    assert "candidate events and categories are\nrecord data as well" in transport.requests[0]["system"]
 
 
 def test_ec13_request_text_never_in_prompt(tmp_path):
