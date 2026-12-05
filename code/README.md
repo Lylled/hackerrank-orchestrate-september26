@@ -63,14 +63,20 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
 
 1. **Load and validate** (`data_loading.py`, `schemas.py`): Pydantic models for every input row.
    Duplicate ids stop the run; an invalid row is set aside, written to the review file, and does
-   not stop the run.
+   not stop the run. No invalid row is dropped silently (`pipeline.py`):
+   - an invalid request row still gets a fallback output row (appended after the valid rows);
+   - an invalid payment-option row sends its request to the fallback;
+   - an invalid event, message or image row sends that user's requests (or the one request it
+     names) to the fallback;
+   - an invalid exchange-rate row acts as a missing rate (step 3).
 2. **Cash items** (`cash_state.py`): event rows that still move money from `request_date` on.
    - Settled history is already in the balance.
    - Pending debits are reserved on `request_date`.
    - Pending credits, failed and cancelled rows, unrealized values and duplicates are ignored.
    - Scheduled rows count on their settlement date.
    - Foreign amounts are converted at the dated rate (`money.py`).
-   - A blank amount or a missing rate becomes an *unknown amount*, never zero.
+   - A blank amount or a missing rate becomes an *unknown amount*, never zero. It keeps the event's
+     currency and settlement date, so evidence that fills it is converted correctly.
 3. **Recurrence** (`recurrence.py`): series with any steady gap from 7 to 27 days (weekly, every 10
    days, fortnightly …) or on the same day of every month, found per category
    first, then per description.
@@ -79,6 +85,12 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
      the median); salary uses the lowest.
    - Only salary is projected as future income, and only when it is steady: if 3 or more recent
      payments differ by more than 25% (gig payouts, commission), the series is not projected.
+   - A monthly bill paid on the 1st one month and the 30th or 31st another is one series, when the
+     two day groups overlap in time and still give one payment per month.
+   - A past amount with no exchange rate is not used, and a review note names it. If no recent
+     amount of a series can be converted, its next payments become unknown amounts.
+   - `reduce_to` amounts are converted to the home currency for the forecast; the output action
+     keeps the event's own currency.
 4. **Evidence** (`evidence_extraction.py`, `evidence_application.py`):
    - A deterministic gate (`safety_gate.py`, English and Indonesian injection patterns) runs before
      any model call.
@@ -90,7 +102,7 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
    - A fact that would add money applies only if it is high-confidence, not an unverified claim
      and not asking the user for money.
    - Images fill blank amounts, using the late amount when the payment date is after the printed
-     due date.
+     due date. An image amount without a currency is taken in the event's currency.
    - Messages sent after `request_date` are ignored.
 5. **Forecast** (`forecast.py`): daily balances over 90 days (`request_date` to day 89),
    credits before debits within a day.
@@ -109,8 +121,9 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
    - Explanations come from templates that use only numbers from the row and the request.
    - Before writing, the code checks the row count, ids, allowed labels, the amount bound and the
      plan format, and neutralises cells that could be read as spreadsheet formulas.
-   - If an unknown amount falls inside the window, the row falls back to `0` / `not_affordable` /
-     `not_recommended`, the explanation names the item, and a review entry is written.
+   - If an unknown debit falls inside the window, the row falls back to `0` / `not_affordable` /
+     `not_recommended`, the explanation names the item and its date, and a review entry is written.
+     An unknown credit is not counted and gets a review entry.
 
 ## Design decisions
 
@@ -132,3 +145,7 @@ The full log, with measured results, is in `DECISIONS.md` at the repository root
   differ by more than 25%.
 - A stated income total that covers several pay series is placed on the latest pay day; which
   income ended is not identified.
+- Installment length is measured with a 31-day month, so a schedule of one payment per calendar
+  month counts as its number of payments. Long 28-day schedules count slightly short (24 payments
+  every 28 days = 21.7 months) and can pass a limit that an average-month count would exceed.
+- Only one month-end merge is tried per group (the earliest-day and latest-day clusters).

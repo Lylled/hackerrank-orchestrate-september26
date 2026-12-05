@@ -85,3 +85,165 @@ def test_one_failing_extraction_does_not_break_the_run(tmp_path):
         handle.write("message_x,user_b0,request_b0,,2026-03-05T09:00:00Z,bank,Statement ready.\n")
     ds = load_dataset(data, "requests.csv")
     assert extract_all(ds, ds.requests, Exploding()) == {"message_x": None}
+
+
+def _append(path: Path, line: str) -> None:
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+
+
+def test_unknown_credit_is_not_counted_and_does_not_force_fallback(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "financial_events.csv", "ev_bonus,user_b0,income,Performance bonus,bonus,credit,,ZAR,"
+                                           "2026-03-31,2026-03-31,scheduled,,fixed,")
+    out = tmp_path / "output.csv"
+    result = run(data, out, use_model=False, run_dir=tmp_path / "run")
+    assert _rows(out) == _rows(B0 / "expected_output.csv")
+    assert any(e.item_id == "ev_bonus" and e.reason == "uncounted_credit_unknown_amount:blank_amount"
+               for e in result.review)
+
+
+EUR_ROWS = [f"ev_eur_{m},user_b0,expense,Video streaming,streaming,debit,10,EUR,{d},{d},settled,,fixed,"
+            for m, d in (("12", "2025-12-15"), ("01", "2026-01-15"), ("02", "2026-02-15"))]
+
+
+def test_foreign_series_without_rates_takes_fallback_citing_the_projected_date(tmp_path):
+    data = _copy_b0(tmp_path)
+    for line in EUR_ROWS:
+        _append(data / "financial_events.csv", line)
+    out = tmp_path / "output.csv"
+    result = run(data, out, use_model=False, run_dir=tmp_path / "run")
+    row = _rows(out)[0]
+    assert (row["recommended_payment_method"], row["amount_safe_to_pay"]) == ("not_recommended", "0")
+    assert "video streaming due 15 March 2026" in row["decision_explanation"]
+    assert any(e.item_id == "ev_eur_02" and "past amount not used" in e.reason for e in result.review)
+
+
+def test_invalid_rate_row_behaves_like_a_missing_rate(tmp_path):
+    data = _copy_b0(tmp_path)
+    for line in EUR_ROWS:
+        _append(data / "financial_events.csv", line)
+    _append(data / "exchange_rates.csv", "2025-12-15,EUR,ZAR,20")
+    _append(data / "exchange_rates.csv", "2026-01-15,EUR,ZAR,20")
+    _append(data / "exchange_rates.csv", '2026-02-15,EUR,ZAR,"0,92"')
+    out = tmp_path / "output.csv"
+    result = run(data, out, use_model=False, run_dir=tmp_path / "run")
+    assert _rows(out)[0]["recommended_payment_method"] != "not_recommended"
+    assert any(e.item_id == "ev_eur_02" and "past amount not used" in e.reason for e in result.review)
+    assert any(e.reason.startswith("invalid_input_row") for e in result.review)
+
+
+GOOD_REQUEST = ('request_c0,user_b0,2026-03-10,purchase,1000,2026-04-10,false,"small"')
+
+
+def _is_fallback(row: dict) -> bool:
+    return (row["amount_safe_to_pay"], row["affordability_status"], row["recommended_payment_method"],
+            row["payment_plan"]) == ("0", "not_affordable", "not_recommended", "none")
+
+
+def test_invalid_request_row_gets_a_fallback_row_after_the_valid_rows(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "requests.csv", 'request_bad,user_b0,2026-03-10,purchase,"12,000",2026-04-10,false,"x"')
+    _append(data / "requests.csv", GOOD_REQUEST)
+    out = tmp_path / "output.csv"
+    result = run(data, out, use_model=False, run_dir=tmp_path / "run")
+    rows = _rows(out)
+    assert [r["request_id"] for r in rows] == ["request_b0", "request_c0", "request_bad"]
+    assert _is_fallback(rows[2]) and "request row could not be read" in rows[2]["decision_explanation"]
+    assert not _is_fallback(rows[0])
+    assert any(e.request_id == "request_bad" and e.reason.startswith("invalid_input_row:requests.csv:")
+               for e in result.review)
+
+
+def test_invalid_event_row_sends_that_users_requests_to_fallback(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "financial_events.csv", 'ev_bad,user_b0,expense,Car repair,transport,debit,"1,200",ZAR,'
+                                           '2026-03-15,2026-03-15,scheduled,,fixed,')
+    out = tmp_path / "output.csv"
+    result = run(data, out, use_model=False, run_dir=tmp_path / "run")
+    row = _rows(out)[0]
+    assert _is_fallback(row) and "could not be read" in row["decision_explanation"]
+    assert any(e.request_id == "request_b0" and e.reason.startswith("invalid_input_row:financial_events.csv:")
+               for e in result.review)
+
+
+def test_invalid_payment_option_sends_its_request_to_fallback(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "request_payment_options.csv", 'payment_option_bad,request_b0,installments,"8,500",3,'
+                                                   '2026-03-12,14,0,25500')
+    out = tmp_path / "output.csv"
+    run(data, out, use_model=False, run_dir=tmp_path / "run")
+    row = _rows(out)[0]
+    assert _is_fallback(row) and "payment option" in row["decision_explanation"]
+
+
+def test_invalid_message_row_sends_that_users_requests_to_fallback(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "messages.csv", 'message_bad,user_b0,,,not-a-date,employer,"Rent rises to 6000"')
+    out = tmp_path / "output.csv"
+    run(data, out, use_model=False, run_dir=tmp_path / "run")
+    assert _is_fallback(_rows(out)[0])
+
+
+def test_invalid_row_of_another_user_leaves_request_unchanged(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "financial_events.csv", 'ev_other,user_zz,expense,Car repair,transport,debit,"1,200",ZAR,'
+                                           '2026-03-15,2026-03-15,scheduled,,fixed,')
+    _append(data / "messages.csv", 'message_other,user_zz,,,not-a-date,employer,"x"')
+    out = tmp_path / "output.csv"
+    run(data, out, use_model=False, run_dir=tmp_path / "run")
+    assert _rows(out) == _rows(B0 / "expected_output.csv")
+
+
+def test_invalid_then_valid_request_with_same_id_is_a_duplicate(tmp_path):
+    import pytest
+    from buyorwait.data_loading import DataValidationError
+    data = _copy_b0(tmp_path)
+    _append(data / "requests.csv", 'request_dup,user_b0,2026-03-10,purchase,"12,000",2026-04-10,false,"x"')
+    _append(data / "requests.csv", 'request_dup,user_b0,2026-03-10,purchase,1000,2026-04-10,false,"x"')
+    with pytest.raises(DataValidationError, match="duplicate"):
+        run(data, tmp_path / "output.csv", use_model=False, run_dir=tmp_path / "run")
+
+
+def test_invalid_message_then_valid_message_with_same_id_still_runs(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "messages.csv", 'message_dup,user_zz,,,not-a-date,employer,"x"')
+    _append(data / "messages.csv", 'message_dup,user_zz,,,2026-03-01T09:00:00Z,employer,"x"')
+    run(data, tmp_path / "output.csv", use_model=False, run_dir=tmp_path / "run")
+    assert _rows(tmp_path / "output.csv") == _rows(B0 / "expected_output.csv")
+
+
+def test_only_ids_excludes_an_invalid_request_outside_the_split(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "requests.csv", 'request_bad,user_b0,2026-03-10,purchase,"12,000",2026-04-10,false,"x"')
+    out = tmp_path / "output.csv"
+    run(data, out, use_model=False, only_ids={"request_b0"}, run_dir=tmp_path / "run")
+    assert [r["request_id"] for r in _rows(out)] == ["request_b0"]
+
+
+def test_invalid_row_in_a_differently_named_requests_file(tmp_path):
+    data = _copy_b0(tmp_path)
+    (data / "requests.csv").rename(data / "sample_requests.csv")
+    _append(data / "sample_requests.csv", 'request_bad,user_b0,2026-03-10,purchase,"12,000",2026-04-10,false,"x"')
+    out = tmp_path / "output.csv"
+    run(data, out, requests_file="sample_requests.csv", use_model=False, run_dir=tmp_path / "run")
+    assert [r["request_id"] for r in _rows(out)] == ["request_b0", "request_bad"]
+
+
+def test_eval_scoring_handles_a_fallback_row_for_an_invalid_request(tmp_path):
+    import importlib.util
+    from conftest import CODE_DIR as code
+    spec = importlib.util.spec_from_file_location("eval_runner", code / "evaluation" / "main.py")
+    eval_runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(eval_runner)
+    data = _copy_b0(tmp_path)
+    _append(data / "requests.csv", 'request_bad,user_b0,2026-03-10,purchase,"12,000",2026-04-10,false,"x"')
+    expected = tmp_path / "expected.csv"
+    rows = _rows(B0 / "expected_output.csv")
+    rows.append({**rows[0], "request_id": "request_bad"})
+    with expected.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    results = eval_runner._evaluate(data, "requests.csv", expected, None, False, tmp_path / "run", "case")
+    assert sorted(r["request_id"] for r in results) == ["request_b0", "request_bad"]

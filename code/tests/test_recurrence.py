@@ -176,3 +176,43 @@ def test_foreign_salary_converted_per_occurrence():
     series = detect_series(evs, RD, "ZAR", rates)
     got = project_all(series, RD, HORIZON, [])
     assert got[0].amount == Decimal("1700.00")
+
+
+def _bills(dates, category="internet", description="Fibre line", **kw):
+    return [event(d, "800", category=category, description=description, **kw) for d in dates]
+
+
+def test_bill_paid_early_across_month_end_is_one_series():
+    # due on the 1st; January's payment went out on 30 December
+    evs = _bills([date(2025, 12, 1), date(2025, 12, 30), date(2026, 2, 1), date(2026, 3, 2)])
+    series = [s for s in detect_series(evs, RD) if s.category == "internet"]
+    assert [(s.key, s.cadence) for s in series] == [(("internet", "", "debit"), "monthly")]
+    assert _proj(evs)[0] == (date(2026, 4, 2), Decimal("-800"))
+
+
+def test_bill_on_31st_moving_to_1st_in_short_months_is_one_series():
+    evs = _bills([date(2025, 10, 31), date(2025, 12, 1), date(2025, 12, 31), date(2026, 1, 31), date(2026, 3, 1)])
+    series = [s for s in detect_series(evs, RD) if s.category == "internet"]
+    assert [(s.key, s.cadence) for s in series] == [(("internet", "", "debit"), "monthly")]
+
+
+def test_pay_on_1st_and_30th_stays_two_series():
+    first = [date(2025, 11, 1), date(2025, 12, 1), date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1)]
+    last = [date(2025, 10, 30), date(2025, 11, 30), date(2025, 12, 30), date(2026, 1, 30)]
+    evs = [event(d, "4000", direction="credit", category="salary", description="Pay") for d in first + last]
+    keys = sorted(s.key for s in detect_series(evs, RD) if s.category == "salary")
+    assert keys == [("salary", "@day1", "credit"), ("salary", "@day30", "credit")]
+
+
+def test_bills_on_1st_and_30th_in_one_category_both_project():
+    first = [date(2025, 11, 1), date(2025, 12, 1), date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1)]
+    last = [date(2025, 10, 30), date(2025, 11, 30), date(2025, 12, 30), date(2026, 1, 30)]
+    evs = _bills(first + last, description="Utilities")
+    got = [d for d, _ in _proj(evs) if d <= date(2026, 4, 2)]
+    assert got == [date(2026, 3, 30), date(2026, 4, 1)]
+
+
+def test_ended_bill_and_new_bill_across_month_end_are_not_merged():
+    a = _bills([date(2025, 10, 1), date(2025, 11, 1), date(2025, 12, 1)], description="Old plan")
+    b = _bills([date(2025, 12, 30), date(2026, 1, 30)], description="New plan")
+    assert [s for s in detect_series(a + b, RD) if s.category == "internet"] == []

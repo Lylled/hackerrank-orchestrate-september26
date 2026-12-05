@@ -166,3 +166,112 @@ def test_duplicate_notes_collapsed():
                      category="salary", description="Second job")
     _, _, notes = _run([(msg(), raise_)], events=b0_events() + second)
     assert len(notes) == 1
+
+
+def _usd_rate(on: date, rate: str = "18") -> "ExchangeRate":
+    from buyorwait.schemas import ExchangeRate
+    return ExchangeRate(rate_date=on, from_currency="USD", to_currency="ZAR", rate=Decimal(rate))
+
+
+def _run_with_rates(facts, events, rates):
+    base_items, base_unknowns = build_cash_items(events, "ZAR", REQUEST.request_date, rates)
+    series = detect_series(events, REQUEST.request_date, "ZAR", rates)
+    out, _, left, notes = apply_evidence(base_items, series, base_unknowns, facts, REQUEST, "ZAR", rates)
+    return out, series, left, notes
+
+
+def test_image_without_currency_uses_the_event_currency():
+    from factories import event
+    bill = event(date(2026, 3, 20), None, status="scheduled", category="software", currency="USD",
+                 event_id="ev_usd")
+    out, _, left, _ = _run_with_rates([(image("ev_usd"), image_fact("50", currency=None))],
+                                      b0_events() + [bill], [_usd_rate(date(2026, 3, 20))])
+    assert left == []
+    assert [i.amount for i in out if i.event_id == "ev_usd"] == [Decimal("-900")]
+
+
+def test_pending_debit_image_converts_at_settlement_date_rate():
+    from factories import event
+    bill = event(date(2026, 3, 8), None, status="pending", category="software", currency="USD",
+                 settlement=date(2026, 3, 20), event_id="ev_pend")
+    out, _, left, _ = _run_with_rates([(image("ev_pend"), image_fact("50", currency="USD"))],
+                                      b0_events() + [bill], [_usd_rate(date(2026, 3, 20))])
+    assert left == []
+    assert [(i.on, i.amount) for i in out if i.event_id == "ev_pend"] == [(REQUEST.request_date, Decimal("-900"))]
+
+
+def test_series_image_without_currency_uses_the_event_currency():
+    from factories import monthly, event
+    subs = monthly(5, [(2025, 12), (2026, 1)], "10", category="software", currency="USD",
+                   description="Cloud plan")
+    blank = event(date(2026, 2, 5), None, category="software", currency="USD", description="Cloud plan",
+                  event_id="ev_feb")
+    rates = [_usd_rate(d) for d in (date(2025, 12, 5), date(2026, 1, 5), date(2026, 2, 5))]
+    _, series, _, notes = _run_with_rates([(image("ev_feb"), image_fact("10", currency=None))],
+                                          b0_events() + subs + [blank], rates)
+    cloud = next(s for s in series if s.category == "software")
+    assert cloud.home_amounts["ev_feb"] == Decimal("180")
+    assert not any("None" in n for n in notes)
+
+
+def _eur_subscription():
+    from factories import monthly
+    return monthly(15, [(2025, 12), (2026, 1), (2026, 2)], "10", category="streaming", currency="EUR",
+                   description="Video streaming")
+
+
+def _eur_rates(days):
+    from buyorwait.schemas import ExchangeRate
+    return [ExchangeRate(rate_date=d, from_currency="EUR", to_currency="ZAR", rate=Decimal("20")) for d in days]
+
+
+EUR_DAYS = [date(2025, 12, 15), date(2026, 1, 15), date(2026, 2, 15)]
+
+
+def _forecast(events, rates, facts=()):
+    from buyorwait.forecast import build_forecast
+    from factories import b0_profile
+    return build_forecast(b0_profile(), REQUEST, events, rates, list(facts))
+
+
+def test_foreign_series_with_rates_is_projected():
+    fc, _, unknowns, notes = _forecast(b0_events() + _eur_subscription(), _eur_rates(EUR_DAYS))
+    assert _amounts(fc.items, "streaming", credit=False) == {
+        date(2026, 3, 15): -200, date(2026, 4, 15): -200, date(2026, 5, 15): -200}
+    assert unknowns == [] and notes == []
+
+
+def test_foreign_series_without_any_rate_becomes_unknown_amounts():
+    subs = _eur_subscription()
+    fc, _, unknowns, notes = _forecast(b0_events() + subs, [])
+    assert _amounts(fc.items, "streaming", credit=False) == {}
+    assert [(u.event_id, u.on, u.reason, u.projected) for u in unknowns] == [
+        (subs[-1].event_id, d, "no_exchange_rate", True)
+        for d in (date(2026, 3, 15), date(2026, 4, 15), date(2026, 5, 15))]
+    assert sorted(n.split(":")[0] for n in notes) == sorted(e.event_id for e in subs)
+    assert all("past amount not used" in n for n in notes)
+
+
+def test_foreign_series_with_one_rate_missing_uses_the_others():
+    subs = _eur_subscription()
+    fc, _, unknowns, notes = _forecast(b0_events() + subs, _eur_rates(EUR_DAYS[:2]))
+    assert _amounts(fc.items, "streaming", credit=False)[date(2026, 3, 15)] == -200
+    assert unknowns == []
+    assert [n.split(":")[0] for n in notes] == [subs[-1].event_id]
+
+
+def test_cancelled_series_without_rate_is_not_unknown():
+    cancel = fact("cancellation", subject_category="streaming", effective_date=date(2026, 3, 12))
+    _, _, unknowns, _ = _forecast(b0_events() + _eur_subscription(), [], facts=[(msg(), cancel)])
+    assert unknowns == []
+
+
+def test_image_filled_row_is_not_reported_as_unused():
+    from factories import event
+    subs = _eur_subscription()
+    blank = event(date(2026, 2, 15), None, category="streaming", currency="EUR", description="Video streaming",
+                  event_id="ev_blank")
+    subs = subs[:2] + [blank]
+    _, _, unknowns, notes = _forecast(b0_events() + subs, [], facts=[(image("ev_blank"), image_fact("200"))])
+    assert unknowns == []  # the ZAR image amount prices the series
+    assert sorted(n.split(":")[0] for n in notes) == sorted(e.event_id for e in subs[:2])

@@ -26,6 +26,8 @@ class BadRow:
     file: str
     line: int
     reason: str
+    request_id: str = ""  # raw ids read from the invalid row (empty when the file has no such column)
+    user_id: str = ""
 
 
 @dataclass
@@ -45,9 +47,11 @@ class Dataset:
 
 
 def _read_rows[M: BaseModel](
-    path: Path, model: type[M], id_field: str | None, bad_rows: list[BadRow]
+    path: Path, model: type[M], id_field: str | None, bad_rows: list[BadRow], reserve_invalid_ids: bool = False
 ) -> list[M]:
-    """Parse every row; invalid rows are collected in bad_rows, duplicate ids abort."""
+    """Parse every row; invalid rows are collected in bad_rows, duplicate ids abort. With
+    reserve_invalid_ids (the requests file), an invalid row's id also counts for the duplicate check,
+    because that row still gets an output row of its own."""
     if not path.exists():
         raise DataValidationError(f"missing input file: {path.name}")
     rows: list[M] = []
@@ -65,7 +69,10 @@ def _read_rows[M: BaseModel](
             try:
                 rows.append(model.model_validate({k: v for k, v in raw.items() if k in model.model_fields}))
             except ValidationError as error:
-                bad_rows.append(BadRow(path.name, line_number, str(error).splitlines()[0]))
+                bad_rows.append(BadRow(path.name, line_number, str(error).splitlines()[0],
+                                       (raw.get("request_id") or "").strip(), (raw.get("user_id") or "").strip()))
+                if reserve_invalid_ids and row_id:
+                    seen.add(row_id)
                 continue
             if row_id:
                 seen.add(row_id)
@@ -83,7 +90,7 @@ def load_dataset(data_dir: Path, requests_file: str = "requests.csv") -> Dataset
     bad: list[BadRow] = []
     profiles = _read_rows(data_dir / "financial_profiles.csv", Profile, "user_id", bad)
     events = _read_rows(data_dir / "financial_events.csv", Event, "event_id", bad)
-    requests = _read_rows(data_dir / requests_file, Request, "request_id", bad)
+    requests = _read_rows(data_dir / requests_file, Request, "request_id", bad, reserve_invalid_ids=True)
     options = _read_rows(data_dir / "request_payment_options.csv", PaymentOption, "payment_option_id", bad)
     messages = _read_rows(data_dir / "messages.csv", Message, "message_id", bad)
     images = _read_rows(data_dir / "images.csv", ImageRef, "image_id", bad)

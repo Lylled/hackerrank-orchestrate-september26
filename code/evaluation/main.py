@@ -91,7 +91,8 @@ def _evaluate(data_dir: Path, requests_file: str, expected_path: Path, ids: set[
     context = _context(data_dir, requests_file)
     results = []
     for request_id in sorted(got):
-        scores = score_row(got[request_id], expected[request_id], context[request_id])
+        # a fallback row for an unreadable request row has no parsed request to take context from
+        scores = score_row(got[request_id], expected[request_id], context.get(request_id, {}))
         results.append({"case": label, "request_id": request_id, "scores": scores,
                         "got": got[request_id], "expected": {k: expected[request_id].get(k, "") for k in got[request_id]}})
     return results

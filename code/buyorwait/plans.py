@@ -15,7 +15,10 @@ from buyorwait.schemas import PaymentOption, Profile, Request
 Method = Literal["full_payment", "partial_payment", "installments", "wait"]
 STOP_FLEX = {"stoppable", "reducible_or_stoppable"}
 REDUCE_FLEX = {"reducible", "reducible_or_stoppable"}
-DAYS_PER_MONTH = 30  # converts an installment schedule's length to months for max_installment_months
+# Converts an installment schedule's length to months for max_installment_months. A calendar
+# month has at most 31 days, so one payment per month counts as exactly its number of payments
+# (owner decision; long 28-day schedules count slightly short, see README known limitations).
+DAYS_PER_MONTH = 31
 
 
 @dataclass
@@ -46,7 +49,6 @@ class Decision:
     recommended_payment_method: str
     earliest_date_for_full_payment: date | None
     plan: Plan | None
-    facts_for_explanation: dict = field(default_factory=dict)
 
     @property
     def payment_plan(self) -> str:
@@ -99,8 +101,8 @@ def change_candidates(series: list[Series], profile: Profile) -> list[SpendingCh
         if s.flexibility in STOP_FLEX and s.category in profile.expense_categories_user_is_willing_to_stop:
             out.append(SpendingChange("stop", s, None))
         if (s.flexibility in REDUCE_FLEX and s.category in profile.expense_categories_user_is_willing_to_reduce
-                and s.minimum_allowed_amount is not None):
-            out.append(SpendingChange("reduce_to", s, s.minimum_allowed_amount))
+                and s.minimum_allowed_home is not None):  # no rate for a foreign minimum: no reduce_to
+            out.append(SpendingChange("reduce_to", s, s.minimum_allowed_amount, s.minimum_allowed_home))
     return out
 
 
@@ -112,7 +114,7 @@ def _reduction(change: SpendingChange, fc: Forecast) -> Decimal:
             if change.action == "stop":
                 total += -item.amount
             else:
-                total += max(Decimal(0), -item.amount - (change.new_amount or Decimal(0)))
+                total += max(Decimal(0), -item.amount - (change.new_amount_home or Decimal(0)))
     return total
 
 
@@ -175,8 +177,7 @@ def decide(request: Request, profile: Profile, fc: Forecast, series: list[Series
             changeable = [p for p in on_time if p.method in ("full_payment", "installments")]
             safe = [p for p in (_with_changes(p, fc, change_sets) for p in changeable) if p]
 
-    facts = {"safe_today": safe_today, "deadline": deadline}
     if not safe:
-        return Decision(safe_today, "not_affordable", "not_recommended", earliest, None, facts)
+        return Decision(safe_today, "not_affordable", "not_recommended", earliest, None)
     best = min(safe, key=lambda p: p.rank_key(deadline))
-    return Decision(safe_today, _status(best), best.method, earliest, best, facts)
+    return Decision(safe_today, _status(best), best.method, earliest, best)

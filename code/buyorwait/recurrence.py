@@ -16,7 +16,7 @@ from statistics import median, median_high
 from typing import Literal
 
 from buyorwait import config
-from buyorwait.cash_state import CashItem
+from buyorwait.cash_state import CashItem, UnknownAmount
 from buyorwait.money import convert
 from buyorwait.schemas import Event, ExchangeRate
 
@@ -33,8 +33,10 @@ class Series:
     anchors: list[date]  # last occurrence; projection continues from here
     latest_event_id: str
     flexibility: str
-    minimum_allowed_amount: Decimal | None
+    minimum_allowed_amount: Decimal | None  # in the latest event's currency (used in the output action)
+    minimum_allowed_home: Decimal | None = None  # the same in home currency (used in the forecast)
     home_amounts: dict[str, Decimal] = field(default_factory=dict)  # event_id -> amount in home currency
+    unconverted_event_ids: list[str] = field(default_factory=list)  # rows with an amount but no usable rate
     # Set only by evidence_application: amended amounts (effective date, unsigned home amount) and an end date.
     amount_changes: list[tuple[date, Decimal]] = field(default_factory=list)
     ends_on: date | None = None
@@ -100,6 +102,35 @@ def _month_index(d: date) -> int:
     return d.year * 12 + d.month
 
 
+def _consecutive_months(cluster: list[Event], shifted: set[str]) -> bool:
+    """Once per consecutive month; a shifted event (paid just before a month end) counts toward
+    the following month."""
+    months = [_month_index(e.event_date) + (e.event_id in shifted) for e in cluster]
+    return all(b - a == 1 for a, b in zip(months, months[1:]))
+
+
+def _merge_across_month_end(clusters: list[list[Event]]) -> tuple[list[list[Event]], set[str]]:
+    """A bill due near a month boundary can fall on the 1st one month and the 30th or 31st another.
+    The first (early-day) and last (late-day) clusters are merged when they are within the monthly
+    tolerance across the month end, their date ranges overlap, and the merged cluster still has one
+    occurrence per consecutive month; otherwise they stay separate (e.g. two genuine pay days on the
+    1st and the 30th, or one bill ending as another starts). Returns the clusters and the ids of the
+    events that count toward the following month."""
+    if len(clusters) < 2:
+        return clusters, set()
+    first, last = clusters[0], clusters[-1]
+    distance = min(e.event_date.day for e in first) + 31 - max(e.event_date.day for e in last)
+    overlap = (min(e.event_date for e in last) <= max(e.event_date for e in first)
+               and min(e.event_date for e in first) <= max(e.event_date for e in last))
+    if distance > config.MONTHLY_TOLERANCE_DAYS or not overlap:
+        return clusters, set()
+    merged = sorted(first + last, key=lambda x: (x.event_date, x.event_id))
+    shifted = {e.event_id for e in last}
+    if not _consecutive_months(merged, shifted):
+        return clusters, set()
+    return [merged, *clusters[1:-1]], shifted
+
+
 def _monthly_clusters(events: list[Event], min_count: int) -> list[list[Event]] | None:
     """Split events into day-of-month clusters; each must occur once per consecutive month.
     Returns the clusters (each sorted by date), or None when the events are not monthly."""
@@ -112,8 +143,9 @@ def _monthly_clusters(events: list[Event], min_count: int) -> list[list[Event]] 
             clusters.append([e])
     for cluster in clusters:
         cluster.sort(key=lambda x: (x.event_date, x.event_id))
-        months = [_month_index(x.event_date) for x in cluster]
-        if len(cluster) < min_count or any(b - a != 1 for a, b in zip(months, months[1:])):
+    clusters, shifted = _merge_across_month_end(clusters)
+    for cluster in clusters:
+        if len(cluster) < min_count or not _consecutive_months(cluster, shifted):
             return None
     return clusters
 
@@ -144,29 +176,41 @@ def _detect_group(events: list[Event], key: tuple[str, str, str], request_date: 
     if len(clusters) == 1:
         sub_keys = [key]
     else:
-        sub_keys = [(category, f"{description}@day{c[0].event_date.day}", direction) for c in clusters]
+        sub_keys = [(category, f"{description}@day{min(e.event_date.day for e in c)}", direction)
+                    for c in clusters]
     return [_make_series(k, c, "monthly") for k, c in zip(sub_keys, clusters)
             if _is_active(c[-1].event_date, "monthly", request_date)]
 
 
-def _home_amounts(events: list[Event], home_ccy: str | None, rates: list[ExchangeRate]) -> dict[str, Decimal]:
-    """Amounts in the home currency at each row's own settlement-date rate; rows without an amount
-    or a rate are left out (never treated as zero)."""
-    out = {}
+def _home_amounts(events: list[Event], home_ccy: str | None, rates: list[ExchangeRate]
+                  ) -> tuple[dict[str, Decimal], set[str]]:
+    """Amounts in the home currency at each row's own settlement-date rate, and the ids of rows that
+    have an amount but no usable rate. Neither kind of missing amount is ever treated as zero."""
+    out, unconverted = {}, set()
     for e in events:
         if e.amount is None:
             continue
         value = e.amount if home_ccy is None else convert(e.amount, e.currency, home_ccy, e.cash_date, rates)
-        if value is not None:
+        if value is None:
+            unconverted.add(e.event_id)
+        else:
             out[e.event_id] = value
-    return out
+    return out, unconverted
+
+
+def _minimum_in_home(series: Series, home_ccy: str | None, rates: list[ExchangeRate]) -> Decimal | None:
+    """minimum_allowed_amount at the latest event's settlement-date rate; None when there is no rate."""
+    if series.minimum_allowed_amount is None or home_ccy is None:
+        return series.minimum_allowed_amount
+    latest = series.events[-1]
+    return convert(series.minimum_allowed_amount, latest.currency, home_ccy, latest.cash_date, rates)
 
 
 def detect_series(events: list[Event], request_date: date, home_ccy: str | None = None,
                   rates: list[ExchangeRate] | None = None) -> list[Series]:
     """home_ccy None means amounts are already in the home currency (no conversion)."""
     history = _history(events, request_date)
-    amounts = _home_amounts(history, home_ccy, rates or [])
+    amounts, unconverted = _home_amounts(history, home_ccy, rates or [])
     by_category: dict[tuple[str, str], list[Event]] = defaultdict(list)
     for e in history:
         by_category[(e.category, e.direction)].append(e)
@@ -183,6 +227,8 @@ def detect_series(events: list[Event], request_date: date, home_ccy: str | None 
             found.extend(_detect_group(sub, (category, description, direction), request_date) or [])
     for s in found:
         s.home_amounts = {e.event_id: amounts[e.event_id] for e in s.events if e.event_id in amounts}
+        s.unconverted_event_ids = [e.event_id for e in s.events if e.event_id in unconverted]
+        s.minimum_allowed_home = _minimum_in_home(s, home_ccy, rates or [])
     return sorted(found, key=lambda s: s.key)
 
 
@@ -242,25 +288,60 @@ def _covered(series: Series, on: date, existing: list[CashItem]) -> bool:
     )
 
 
-def project(series: Series, request_date: date, horizon_days: int, existing: list[CashItem]) -> list[CashItem]:
-    """Project the series over [request_date, request_date + horizon_days - 1]. Debits may fall
-    on request_date itself; credits only after it (financially safer interpretation)."""
+def _projection_dates(series: Series, request_date: date, horizon_days: int, existing: list[CashItem]) -> list[date]:
+    """Occurrences over [request_date, request_date + horizon_days - 1] that are not already in the
+    forecast and fall before any end date. Debits may fall on request_date itself; credits only
+    after it (financially safer interpretation). Only history-supported salary is projected as
+    income (B1)."""
     if series.is_credit and series.category != SALARY_CATEGORY:
-        return []  # B1: only history-supported salary is projected as income
-    amount = projected_amount(series, request_date)
-    if amount is None:
         return []
     end = request_date + timedelta(days=horizon_days - 1)
     start = request_date + timedelta(days=1) if series.is_credit else request_date
+    return [on for on in _occurrences(series, start, end)
+            if not _covered(series, on, existing) and (series.ends_on is None or on < series.ends_on)]
+
+
+def is_unpriced(series: Series, request_date: date) -> bool:
+    """No recent amount could be converted to the home currency, although recent rows have one."""
+    start = request_date - timedelta(days=config.RECENT_WINDOW_DAYS)
+    unconverted = set(series.unconverted_event_ids) - set(series.home_amounts)
+    return not _recent_amounts(series, request_date) and any(
+        e.event_id in unconverted and e.event_date > start for e in series.events)
+
+
+def project(series: Series, request_date: date, horizon_days: int, existing: list[CashItem]) -> list[CashItem]:
+    """Projected cash items; an unpriced series yields items only for dates with an amended amount."""
+    amount = projected_amount(series, request_date)
+    if amount is None and not is_unpriced(series, request_date):
+        return []
     sign = Decimal(1) if series.is_credit else Decimal(-1)
-    return [
-        CashItem(on, sign * series.amount_on(on, amount), series.latest_event_id, "projected", series.category,
-                 series.description, series.key)
-        for on in _occurrences(series, start, end)
-        if not _covered(series, on, existing) and (series.ends_on is None or on < series.ends_on)
-    ]
+    items = []
+    for on in _projection_dates(series, request_date, horizon_days, existing):
+        value = series.amount_on(on, amount)
+        if value is not None:
+            items.append(CashItem(on, sign * value, series.latest_event_id, "projected", series.category,
+                                  series.description, series.key))
+    return items
+
+
+def unpriced_occurrences(series: Series, request_date: date, horizon_days: int,
+                         existing: list[CashItem]) -> list[UnknownAmount]:
+    """Occurrences of an unpriced series become unknown amounts (never zero, never dropped), with the
+    same date filters as projected items."""
+    if not is_unpriced(series, request_date):
+        return []
+    return [UnknownAmount(series.latest_event_id, "no_exchange_rate", on, series.description,
+                          series.key[2], series.category, series.events[-1].currency, projected=True)
+            for on in _projection_dates(series, request_date, horizon_days, existing)
+            if series.amount_on(on, None) is None]
 
 
 def project_all(series: list[Series], request_date: date, horizon_days: int, existing: list[CashItem]) -> list[CashItem]:
     items = [item for s in series for item in project(s, request_date, horizon_days, existing)]
     return sorted(items, key=lambda i: (i.on, -i.amount, i.event_id))
+
+
+def unpriced_all(series: list[Series], request_date: date, horizon_days: int,
+                 existing: list[CashItem]) -> list[UnknownAmount]:
+    unknowns = [u for s in series for u in unpriced_occurrences(s, request_date, horizon_days, existing)]
+    return sorted(unknowns, key=lambda u: (u.on, u.event_id))

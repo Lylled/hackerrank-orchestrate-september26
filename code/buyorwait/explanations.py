@@ -21,14 +21,15 @@ def _lower_first(text: str) -> str:
     return text[:1].lower() + text[1:]
 
 
-def _changes_clause(decision: Decision, ccy: str) -> str:
+def _changes_clause(decision: Decision) -> str:
     parts = []
     for change in decision.plan.changes:
         subject = f"the {change.series.description.lower()}"
         if change.action == "stop":
             parts.append(f"stop {subject}")
         else:
-            parts.append(f"reduce {subject} to {_money(ccy, change.new_amount)}")
+            # the action keeps the event's own currency (same amount as spending_changes_needed)
+            parts.append(f"reduce {subject} to {_money(change.series.events[-1].currency, change.new_amount)}")
     joined = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
     return joined[:1].upper() + joined[1:]
 
@@ -60,7 +61,7 @@ def explain(decision: Decision, request: Request, profile: Profile) -> str:
         return _not_recommended_text(decision, request, ccy, minimum)
     sentence = _plan_sentence(decision, request, ccy, minimum)
     if decision.plan.changes:
-        return f"{_changes_clause(decision, ccy)}, then {_lower_first(sentence)}"
+        return f"{_changes_clause(decision)}, then {_lower_first(sentence)}"
     return sentence
 
 

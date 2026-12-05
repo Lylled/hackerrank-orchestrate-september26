@@ -23,7 +23,8 @@ Payment = tuple[date, Decimal]
 class SpendingChange:
     action: Literal["stop", "reduce_to"]
     series: Series
-    new_amount: Decimal | None  # set for reduce_to
+    new_amount: Decimal | None  # set for reduce_to: the event-currency amount shown in the output
+    new_amount_home: Decimal | None = None  # set for reduce_to: the same in home currency, for the forecast
 
     def applies_to(self, item: CashItem) -> bool:
         return item.kind == "projected" and item.series_key == self.series.key
@@ -47,7 +48,7 @@ def _changed_amount(item: CashItem, changes: list[SpendingChange]) -> Decimal | 
         if change.applies_to(item):
             if change.action == "stop":
                 return None
-            return -min(-item.amount, change.new_amount or Decimal(0))
+            return -min(-item.amount, change.new_amount_home or Decimal(0))
     return item.amount
 
 
@@ -102,6 +103,16 @@ def earliest_full_payment_date(fc: Forecast, amount: Decimal) -> date | None:
     return None
 
 
+def _unconverted_notes(series: list[Series]) -> list[str]:
+    """One review note per past row whose amount could not be converted and was not filled by evidence."""
+    notes = []
+    for s in series:
+        for e in s.events:
+            if e.event_id in s.unconverted_event_ids and e.event_id not in s.home_amounts:
+                notes.append(f"{e.event_id}: no exchange rate for {e.currency} on {e.cash_date}; past amount not used")
+    return notes
+
+
 def build_forecast(
     profile: Profile, request: Request, events: list[Event], rates: list[ExchangeRate], facts: list[Fact] | None = None
 ) -> tuple[Forecast, list[Series], list[UnknownAmount], list[str]]:
@@ -111,5 +122,6 @@ def build_forecast(
     series = detect_series(events, request.request_date, profile.home_currency, rates)
     items, series, unknown, notes = apply_evidence(items, series, unknown, facts or [], request,
                                                    profile.home_currency, rates)
+    notes = notes + _unconverted_notes(series)
     fc = Forecast(profile.current_available_balance, profile.minimum_balance_to_keep, request.request_date, items)
     return fc, series, unknown, notes

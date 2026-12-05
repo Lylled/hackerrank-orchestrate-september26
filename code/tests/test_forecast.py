@@ -55,7 +55,7 @@ def test_stop_change_raises_lowest_balance():
     gym_series = next(s for s in series if s.category == "gym")
     pay = [(RD, Decimal("15000"))]
     stop = [SpendingChange("stop", gym_series, None)]
-    reduce = [SpendingChange("reduce_to", gym_series, Decimal("100"))]
+    reduce = [SpendingChange("reduce_to", gym_series, Decimal("100"), Decimal("100"))]
     # lowest point is right after the first gym debit on 03-12, before the salary on 03-25
     assert lowest_balance(fc, pay, stop) - lowest_balance(fc, pay) == Decimal("400")
     # all three projected gym debits (03-12, 04-12, 05-12) are removed or reduced

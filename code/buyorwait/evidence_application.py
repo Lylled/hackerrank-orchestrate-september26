@@ -13,7 +13,7 @@ from decimal import Decimal
 from buyorwait import config
 from buyorwait.cash_state import CashItem, UnknownAmount
 from buyorwait.money import convert, round_cents
-from buyorwait.recurrence import Series, add_months, project_all, projected_amount
+from buyorwait.recurrence import Series, add_months, project_all, projected_amount, unpriced_all
 from buyorwait.schemas import EvidenceFact, ExchangeRate, ImageFact, ImageRef, Message, Request
 
 Fact = tuple[Message | ImageRef, EvidenceFact | ImageFact]
@@ -30,7 +30,9 @@ class _Context:
         self.notes: list[str] = []
 
     def home(self, amount: Decimal, currency: str | None, on: date, source: str) -> Decimal | None:
-        value = convert(amount, currency or self.home_ccy, self.home_ccy, on, self.rates)
+        """Callers pass the evidence currency or, when it gives none, the linked event's currency."""
+        currency = currency or self.home_ccy
+        value = convert(amount, currency, self.home_ccy, on, self.rates)
         if value is None:
             self.notes.append(f"{source}: no exchange rate for {currency} on {on}; evidence not applied")
         return value
@@ -91,7 +93,8 @@ def _apply_images(facts: list[tuple[ImageRef, ImageFact]], unknowns: list[Unknow
         unknown = next((u for u in remaining if u.event_id == target), None)
         if unknown is not None:
             raw = _image_amount(fact, unknown.on)
-            value = None if raw is None else ctx.home(raw, fact.currency, unknown.on, image.image_id)
+            value = None if raw is None else ctx.home(raw, fact.currency or unknown.currency,
+                                                      unknown.conversion_date, image.image_id)
             if value is None:
                 continue
             sign = Decimal(1) if unknown.direction == "credit" else Decimal(-1)
@@ -102,7 +105,8 @@ def _apply_images(facts: list[tuple[ImageRef, ImageFact]], unknowns: list[Unknow
         for s in series:
             event = next((e for e in s.events if e.event_id == target and e.event_id not in s.home_amounts), None)
             raw = None if event is None or not fact.legible else fact.total_amount
-            value = None if raw is None else ctx.home(raw, fact.currency, event.cash_date, image.image_id)
+            value = None if raw is None else ctx.home(raw, fact.currency or event.currency, event.cash_date,
+                                                      image.image_id)
             if value is not None:
                 s.home_amounts[event.event_id] = value
     return remaining
@@ -245,6 +249,7 @@ def apply_evidence(items: list[CashItem], series: list[Series], unknowns: list[U
     for source, fact in messages:
         if _is_series_fact(fact, items):
             _apply_to_series(_source_id(source), fact, series, ctx)
+    remaining = remaining + unpriced_all(series, request.request_date, config.FORECAST_DAYS, items)
     items = items + project_all(series, request.request_date, config.FORECAST_DAYS, items)
     for source, fact in messages:
         if not _is_series_fact(fact, items):

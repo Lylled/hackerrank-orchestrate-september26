@@ -2,13 +2,13 @@
 One bad request never breaks the run: it gets a fallback row and a review entry."""
 import os
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
 from buyorwait import config
-from buyorwait.data_loading import Dataset, load_dataset
+from buyorwait.data_loading import BadRow, Dataset, load_dataset
 from buyorwait.evidence_application import Fact
 from buyorwait.evidence_extraction import candidate_events, extract_image, extract_message
 from buyorwait.explanations import explain, explain_unconfirmed, row_from_decision
@@ -21,6 +21,13 @@ from buyorwait.schemas import ImageRef, Message, OutputRow, Request
 
 ERROR_EXPLANATION = ("Not recommended: this request could not be evaluated because of a data problem, "
                      "so it was sent for review instead of guessing.")
+INVALID_REQUEST_EXPLANATION = ("Not recommended: this request row could not be read, so it was sent for review "
+                               "instead of guessing.")
+INVALID_OPTION_EXPLANATION = ("Not recommended: a payment option for this request could not be read, so it was "
+                              "sent for review instead of guessing.")
+INVALID_RECORD_EXPLANATION = ("Not recommended: a financial record or evidence item for this user could not be "
+                              "read, so the request was sent for review instead of guessing.")
+USER_SCOPED_FILES = {"financial_events.csv", "messages.csv", "images.csv"}
 
 
 @dataclass
@@ -28,7 +35,6 @@ class RunResult:
     rows: list[OutputRow]
     review: list[ReviewEntry]
     run_dir: Path
-    notes: dict = field(default_factory=dict)
 
 
 def new_run_dir(label: str = "run") -> Path:
@@ -38,9 +44,9 @@ def new_run_dir(label: str = "run") -> Path:
     return path
 
 
-def fallback_row(request: Request, explanation: str) -> OutputRow:
+def fallback_row(request_id: str, explanation: str) -> OutputRow:
     """Spec fallback when no safe payment can be confirmed: not_recommended, nothing paid."""
-    return OutputRow(request_id=request.request_id, amount_safe_to_pay="0", affordability_status="not_affordable",
+    return OutputRow(request_id=request_id, amount_safe_to_pay="0", affordability_status="not_affordable",
                      recommended_payment_method="not_recommended", payment_plan="none",
                      earliest_date_for_full_payment="", spending_changes_needed="none",
                      decision_explanation=explanation)
@@ -100,7 +106,7 @@ def decide_request(ds: Dataset, request: Request, review: list[ReviewEntry],
     profile = ds.profiles.get(request.user_id)
     if profile is None:
         review.append(ReviewEntry(request.request_id, request.user_id, "missing_profile"))
-        return fallback_row(request, ERROR_EXPLANATION)
+        return fallback_row(request.request_id, ERROR_EXPLANATION)
     events = ds.events_by_user.get(request.user_id, [])
     facts: list[Fact] = []
     if extracted is not None:
@@ -112,16 +118,35 @@ def decide_request(ds: Dataset, request: Request, review: list[ReviewEntry],
                 facts.append((item, fact))
     fc, series, unknowns, notes = build_forecast(profile, request, events, ds.rates, facts)
     review.extend(ReviewEntry(request.request_id, note.split(":", 1)[0], note) for note in notes)
-    open_unknowns = [u for u in unknowns if request.request_date <= u.on <= fc.horizon_end]
+    in_window = [u for u in unknowns if request.request_date <= u.on <= fc.horizon_end]
+    # A credit whose amount is unknown is simply not counted (spec: no unsupported income);
+    # only an unknown debit makes the forecast unsafe to rely on.
+    for u in in_window:
+        if u.direction == "credit":
+            review.append(ReviewEntry(request.request_id, u.event_id, f"uncounted_credit_unknown_amount:{u.reason}"))
+    open_unknowns = [u for u in in_window if u.direction != "credit"]
     if open_unknowns:
         first = open_unknowns[0]
         for u in open_unknowns:
             review.append(ReviewEntry(request.request_id, u.event_id, f"unconfirmed_amount:{u.reason}"))
         event = ds.events_by_id(request.user_id).get(first.event_id)
-        due = event.cash_date if event else first.on  # a pending debit is reserved today but cites its own date
-        return fallback_row(request, explain_unconfirmed(first.description, due))
+        # a pending debit is reserved today but cites its own date; a projected occurrence cites its own date
+        due = event.cash_date if event and not first.projected else first.on
+        return fallback_row(request.request_id, explain_unconfirmed(first.description, due))
     decision = decide(request, profile, fc, series, ds.options_by_request.get(request.request_id, []))
     return row_from_decision(request, decision, explain(decision, request, profile))
+
+
+def _tainting_row(ds: Dataset, request: Request) -> tuple[BadRow, str] | None:
+    """The first invalid row that the request depends on, with the explanation to give (strict
+    fallback: a row that could not be read is never silently dropped)."""
+    for bad in ds.bad_rows:
+        if bad.file == "request_payment_options.csv" and bad.request_id == request.request_id:
+            return bad, INVALID_OPTION_EXPLANATION
+        if (bad.file in USER_SCOPED_FILES and bad.user_id == request.user_id
+                and bad.request_id in ("", request.request_id)):
+            return bad, INVALID_RECORD_EXPLANATION
+    return None
 
 
 def run(data_dir: Path, output: Path, requests_file: str = "requests.csv", use_model: bool = True,
@@ -133,18 +158,31 @@ def run(data_dir: Path, output: Path, requests_file: str = "requests.csv", use_m
     run_dir = run_dir or new_run_dir()
     review = [ReviewEntry(None, f"{b.file}:{b.line}", f"invalid_input_row:{b.reason}") for b in ds.bad_rows]
     requests = [r for r in ds.requests if only_ids is None or r.request_id in only_ids]
+    tainted = {r.request_id: t for r in requests if (t := _tainting_row(ds, r))}
     extracted = None
     if use_model:
         client = LlmClient(config.CACHE_DIR, run_dir / "llm_calls.jsonl")
-        extracted = extract_all(ds, requests, client)
+        extracted = extract_all(ds, [r for r in requests if r.request_id not in tainted], client)
     rows: list[OutputRow] = []
     for request in requests:
+        if request.request_id in tainted:
+            bad, explanation = tainted[request.request_id]
+            review.append(ReviewEntry(request.request_id, f"{bad.file}:{bad.line}",
+                                      f"invalid_input_row:{bad.file}:{bad.line}"))
+            rows.append(fallback_row(request.request_id, explanation))
+            continue
         try:
             rows.append(decide_request(ds, request, review, extracted))
         except Exception as error:  # one bad row must never break the run
             review.append(ReviewEntry(request.request_id, None, f"error:{type(error).__name__}:{error}"))
-            rows.append(fallback_row(request, ERROR_EXPLANATION))
+            rows.append(fallback_row(request.request_id, ERROR_EXPLANATION))
     requested: dict[str, Decimal] = {r.request_id: r.requested_amount for r in requests}
+    # An invalid request row still gets one output row (appended in line order), never a silent drop.
+    for bad in ds.bad_rows:
+        if bad.file == requests_file and bad.request_id and (only_ids is None or bad.request_id in only_ids):
+            review.append(ReviewEntry(bad.request_id, f"{bad.file}:{bad.line}", f"invalid_input_row:{bad.file}:{bad.line}"))
+            rows.append(fallback_row(bad.request_id, INVALID_REQUEST_EXPLANATION))
+            requested[bad.request_id] = Decimal(0)
     write_output(rows, output, requested)
     write_review(review, run_dir / "review.csv")
-    return RunResult(rows, review, run_dir, {"use_model": use_model})
+    return RunResult(rows, review, run_dir)

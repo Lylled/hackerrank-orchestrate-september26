@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from buyorwait.forecast import Forecast, build_forecast
-from buyorwait.plans import decide
+from buyorwait.plans import decide, eligible_installment_options
 from factories import b0_events, b0_profile, b0_request, event, full_option, installment_option, monthly
 
 RD = date(2026, 3, 10)
@@ -61,6 +61,27 @@ def test_max_installment_months_excludes_option():
     opt = installment_option(req, "opt_2", "8500", 3, date(2026, 3, 12), every=14)  # 42 days > 1 month
     d = _decide(profile, req, options=[opt])
     assert d.recommended_payment_method == "not_recommended"
+
+
+def _eligible_ids(n: int, every: int, max_months: int) -> list[str]:
+    profile = b0_profile(payment_methods_user_will_consider=["installments"], max_installment_months=max_months)
+    req = b0_request()
+    opt = installment_option(req, "opt_m", "1000", n, date(2026, 3, 12), every=every)
+    return [o.payment_option_id for o in eligible_installment_options([opt], profile)]
+
+
+def test_monthly_31_day_schedule_counts_its_number_of_payments():
+    # One payment per calendar month counts as that many months (31-day month, owner decision).
+    assert _eligible_ids(3, 31, 3) == ["opt_m"]
+    assert _eligible_ids(6, 31, 6) == ["opt_m"]
+
+
+def test_longer_31_day_schedule_exceeds_limit():
+    assert _eligible_ids(4, 31, 3) == []
+
+
+def test_four_weekly_schedule_within_limit():
+    assert _eligible_ids(3, 28, 3) == ["opt_m"]
 
 
 def test_blank_max_months_excludes_installments():
@@ -164,3 +185,57 @@ def test_amount_safe_capped_at_request():
 
 def test_forecast_type_used():
     assert Forecast(Decimal(1), Decimal(0), RD).horizon_end == date(2026, 6, 7)
+
+
+def _eur_rates(*days: date, rate: str = "20"):
+    from buyorwait.schemas import ExchangeRate
+    return [ExchangeRate(rate_date=d, from_currency="EUR", to_currency="ZAR", rate=Decimal(rate)) for d in days]
+
+
+EUR_DAYS = (date(2025, 12, 14), date(2026, 1, 14), date(2026, 2, 14))
+
+
+def _eur_dining():
+    return monthly(14, [(2025, 12), (2026, 1), (2026, 2)], "60", category="dining", flexibility="reducible",
+                   minimum_allowed="10", description="Takeaway", currency="EUR")
+
+
+def test_foreign_reduce_to_uses_home_amount_in_forecast_and_event_amount_in_output():
+    from buyorwait.explanations import explain
+    from buyorwait.forecast import build_forecast as bf
+    dining = _eur_dining()
+    profile = b0_profile(expense_categories_user_is_willing_to_reduce=["dining"])
+    # 60 EUR = 1,200 ZAR per month; reduced to 10 EUR = 200 ZAR. Max today without changes:
+    # 30,000 - 1,200 - 10,000 = 18,800 < 19,500; with the reduction 19,800.
+    req = b0_request(requested_amount=Decimal("19500"), desired_completion_date=date(2026, 3, 20))
+    fc, series, _, _ = bf(profile, req, b0_events() + dining, _eur_rates(*EUR_DAYS))
+    d = decide(req, profile, fc, series, [full_option(req)])
+    assert (d.recommended_payment_method, d.affordability_status) == ("full_payment", "affordable_with_plan")
+    assert d.spending_changes_needed == f"reduce_to:{dining[-1].event_id}:10"
+    assert d.plan.changes[0].new_amount_home == Decimal("200")
+    assert "EUR 10" in explain(d, req, profile)
+
+
+def test_reduce_to_reduction_is_measured_in_home_currency():
+    from buyorwait.forecast import build_forecast as bf
+    from buyorwait.plans import _reduction, change_candidates
+    profile = b0_profile(expense_categories_user_is_willing_to_reduce=["dining"])
+    fc, series, _, _ = bf(profile, b0_request(), b0_events() + _eur_dining(), _eur_rates(*EUR_DAYS))
+    (change,) = change_candidates(series, profile)
+    assert _reduction(change, fc) == Decimal("3000")  # 3 projected occurrences x (1,200 - 200)
+
+
+def test_no_reduce_to_without_a_rate_for_the_minimum():
+    from buyorwait.forecast import build_forecast as bf
+    from buyorwait.plans import change_candidates
+    profile = b0_profile(expense_categories_user_is_willing_to_reduce=["dining"])
+    fc, series, _, _ = bf(profile, b0_request(), b0_events() + _eur_dining(), _eur_rates(*EUR_DAYS[:2]))
+    assert [c.action for c in change_candidates(series, profile)] == []
+
+
+def test_minimum_allowed_unchanged_without_home_currency():
+    from buyorwait.recurrence import detect_series
+    dining = monthly(14, [(2025, 12), (2026, 1), (2026, 2)], "1200", category="dining", flexibility="reducible",
+                     minimum_allowed="200")
+    (s,) = [s for s in detect_series(dining, RD) if s.category == "dining"]
+    assert s.minimum_allowed_home == Decimal("200")
