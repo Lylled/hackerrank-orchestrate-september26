@@ -216,3 +216,11 @@ def test_ended_bill_and_new_bill_across_month_end_are_not_merged():
     a = _bills([date(2025, 10, 1), date(2025, 11, 1), date(2025, 12, 1)], description="Old plan")
     b = _bills([date(2025, 12, 30), date(2026, 1, 30)], description="New plan")
     assert [s for s in detect_series(a + b, RD) if s.category == "internet"] == []
+
+
+def test_bills_on_15th_and_28th_stay_two_series():
+    months = [(2025, 11), (2025, 12), (2026, 1), (2026, 2)]
+    evs = (monthly(15, months, "300", category="utilities", description="Water")
+           + monthly(28, months, "500", category="utilities", description="Power"))
+    keys = sorted(s.key for s in detect_series(evs, RD) if s.category == "utilities")
+    assert keys == [("utilities", "@day15", "debit"), ("utilities", "@day28", "debit")]

@@ -14,28 +14,52 @@ from buyorwait import config
 from buyorwait.cash_state import CashItem, UnknownAmount
 from buyorwait.money import convert, round_cents
 from buyorwait.recurrence import Series, add_months, project_all, projected_amount, unpriced_all
-from buyorwait.schemas import EvidenceFact, ExchangeRate, ImageFact, ImageRef, Message, Request
+from buyorwait.schemas import Event, EvidenceFact, ExchangeRate, ImageFact, ImageRef, Message, Request
 
 Fact = tuple[Message | ImageRef, EvidenceFact | ImageFact]
+Record = tuple[str, date]  # (currency, settlement date) of an event row a fact changes
 INCOME_TYPES = {"income_ended", "new_income_confirmed"}
 DATE_MOVE_WINDOW_DAYS = 31  # a payday move applies to the next credit of that category within a month
 
 
 class _Context:
-    def __init__(self, request: Request, home_ccy: str, rates: list[ExchangeRate]):
+    def __init__(self, request: Request, home_ccy: str, rates: list[ExchangeRate], events: dict[str, Event]):
         self.request = request
         self.home_ccy = home_ccy
         self.rates = rates
+        self.events = events
         self.horizon_end = request.request_date + timedelta(days=config.FORECAST_DAYS - 1)
         self.notes: list[str] = []
 
     def home(self, amount: Decimal, currency: str | None, on: date, source: str) -> Decimal | None:
-        """Callers pass the evidence currency or, when it gives none, the linked event's currency."""
+        """Image amounts: callers pass the image's currency or, when it gives none, the linked event's."""
         currency = currency or self.home_ccy
         value = convert(amount, currency, self.home_ccy, on, self.rates)
         if value is None:
             self.notes.append(f"{source}: no exchange rate for {currency} on {on}; evidence not applied")
         return value
+
+    def record(self, event_id: str | None) -> list[Record]:
+        event = self.events.get(event_id or "")
+        return [(event.currency, event.cash_date)] if event else []
+
+    def stated_amount(self, fact: EvidenceFact, records: list[Record], fallback_on: date, source: str,
+                      credit: bool) -> Decimal | None:
+        """A message amount in home currency. It is in fact.currency or, when the message gives none,
+        in the currency of each record it changes, converted at that record's settlement date (the
+        rate the record itself was converted at, AGENTS.md 6.1). With no record it is read in the
+        home currency on fallback_on. When several records give different readings, the safer one
+        is used: the lowest for income, the highest for a debit (AGENTS.md 6.3). If any reading has
+        no rate, the fact is not applied."""
+        readings = []
+        for currency, on in records or [(self.home_ccy, fallback_on)]:
+            currency = fact.currency or currency
+            value = convert(fact.new_amount, currency, self.home_ccy, on, self.rates)
+            if value is None:
+                self.notes.append(f"{source}: no exchange rate for {currency} on {on}; evidence not applied")
+                return None
+            readings.append(value)
+        return min(readings) if credit else max(readings)
 
     def permitted(self, fact: EvidenceFact, source: str, more_money: bool) -> bool:
         """Conservative changes always apply; money-adding changes need a verified, high-confidence fact."""
@@ -112,9 +136,16 @@ def _apply_images(facts: list[tuple[ImageRef, ImageFact]], unknowns: list[Unknow
     return remaining
 
 
-def _amended_amount(fact: EvidenceFact, base: Decimal | None, since: date, source: str, ctx: _Context) -> Decimal | None:
+def _series_record(fact: EvidenceFact, series: Series) -> Record:
+    """The event the fact names when it is in the series, else the series' latest event."""
+    event = next((e for e in series.events if e.event_id == fact.event_id), series.events[-1])
+    return event.currency, event.cash_date
+
+
+def _amended_amount(fact: EvidenceFact, base: Decimal | None, records: list[Record], since: date, source: str,
+                    ctx: _Context, credit: bool) -> Decimal | None:
     if fact.new_amount is not None:
-        return ctx.home(fact.new_amount, fact.currency, since, source)
+        return ctx.stated_amount(fact, records, since, source, credit)
     if fact.percent_change is not None and base is not None:
         return round_cents(base * (1 + fact.percent_change / 100))
     return None
@@ -129,7 +160,7 @@ def _apply_category_total(source: str, fact: EvidenceFact, incomes: list[Series]
     if any(b is None for b in bases):
         return
     total = sum(bases, Decimal(0))
-    new = _amended_amount(fact, total, since, source, ctx)
+    new = _amended_amount(fact, total, [_series_record(fact, s) for s in incomes], since, source, ctx, credit=True)
     if new is None or not ctx.permitted(fact, source, more_money=new > total):
         return
     keep = max(incomes, key=lambda s: (max(a.day for a in s.anchors), s.key))
@@ -146,6 +177,9 @@ def _apply_to_series(source: str, fact: EvidenceFact, series: list[Series], ctx:
     if fact.change_type in ("amount_change", "new_income_confirmed") and not fact.event_id and len(incomes) > 1:
         _apply_category_total(source, fact, incomes, ctx)
         targets = [s for s in targets if not s.is_credit]
+    # A currency-less amount matched by category to several series is one statement: it gets one
+    # (safest) reading across their currencies, not a different reading per series.
+    shared = [_series_record(fact, s) for s in targets] if not fact.currency and not fact.event_id else None
     for s in targets:
         since = fact.effective_date or ctx.request.request_date
         if fact.change_type in ("income_ended", "cancellation"):
@@ -153,7 +187,7 @@ def _apply_to_series(source: str, fact: EvidenceFact, series: list[Series], ctx:
                 s.ends_on = min(since, s.ends_on or since)
             continue
         base = projected_amount(s, ctx.request.request_date)
-        new = _amended_amount(fact, base, since, source, ctx)
+        new = _amended_amount(fact, base, shared or [_series_record(fact, s)], since, source, ctx, s.is_credit)
         if new is None or base is None or new == base:
             continue
         if ctx.permitted(fact, source, more_money=(new > base) == s.is_credit):
@@ -177,7 +211,7 @@ def _apply_to_item(source: str, fact: EvidenceFact, items: list[CashItem], ctx: 
             if ctx.permitted(fact, source, more_money=not is_credit):
                 items = [i for i in items if i is not item]
         elif fact.change_type == "amount_change" and fact.new_amount is not None:
-            new = ctx.home(fact.new_amount, fact.currency, item.on, source)
+            new = ctx.stated_amount(fact, ctx.record(item.event_id), item.on, source, is_credit)
             if new is not None and ctx.permitted(fact, source, more_money=(new > abs(item.amount)) == is_credit):
                 items = [replace(i, amount=new if is_credit else -new) if i is item else i for i in items]
         elif fact.change_type == "date_change" and fact.effective_date:
@@ -210,12 +244,14 @@ def _add_confirmed_income(source: str, fact: EvidenceFact, items: list[CashItem]
     on = fact.effective_date
     if not ctx.request.request_date <= on <= ctx.horizon_end or not ctx.permitted(fact, source, more_money=True):
         return items
-    amount = ctx.home(fact.new_amount, fact.currency, on, source)
-    if amount is None:
-        return items
     category = (fact.subject_category or "income").casefold()
     tolerance = max(config.FIXED_GAP_TOLERANCE_DAYS, config.MONTHLY_TOLERANCE_DAYS)
     same = [i for i in items if i.amount > 0 and i.category.casefold() == category and abs((i.on - on).days) <= tolerance]
+    # The currency of the income it confirms (a projected item carries its series' latest event id).
+    records = ctx.record(same[0].event_id) if same else ctx.record(fact.event_id)
+    amount = ctx.stated_amount(fact, records, on, source, credit=True)
+    if amount is None:
+        return items
     if same:  # the confirmed credit is already in the forecast: confirm its date and amount
         return [replace(i, on=on, amount=amount) if i is same[0] else i for i in items]
     return items + [CashItem(on, amount, f"evidence:{source}", "evidence", category, "Confirmed income")]
@@ -224,7 +260,7 @@ def _add_confirmed_income(source: str, fact: EvidenceFact, items: list[CashItem]
 def _new_expense_items(source: str, fact: EvidenceFact, ctx: _Context) -> list[CashItem]:
     """A new recurring expense is projected monthly from its start date (safer interpretation)."""
     start = max(fact.effective_date or ctx.request.request_date, ctx.request.request_date)
-    amount = ctx.home(fact.new_amount, fact.currency, start, source)
+    amount = ctx.stated_amount(fact, [], start, source, credit=False)  # no linked record: home currency
     if amount is None:
         return []
     out, k = [], 0
@@ -236,11 +272,12 @@ def _new_expense_items(source: str, fact: EvidenceFact, ctx: _Context) -> list[C
 
 
 def apply_evidence(items: list[CashItem], series: list[Series], unknowns: list[UnknownAmount], facts: list[Fact],
-                   request: Request, home_ccy: str, rates: list[ExchangeRate]
+                   request: Request, home_ccy: str, rates: list[ExchangeRate], events: dict[str, Event] | None = None
                    ) -> tuple[list[CashItem], list[Series], list[UnknownAmount], list[str]]:
     """Returns the full item list (including projections), the amended series, the amounts that are
-    still unknown, and review notes."""
-    ctx = _Context(request, home_ccy, rates)
+    still unknown, and review notes. `events` (event_id -> row) gives the currency and settlement
+    date of the records that message amounts change."""
+    ctx = _Context(request, home_ccy, rates, events or {})
     known = sorted((f for f in facts if _known_by(f[0], request)), key=lambda f: (_timestamp(f[0]), _source_id(f[0])))
     images = [(s, f) for s, f in known if isinstance(f, ImageFact)]
     messages = [(s, f) for s, f in known if isinstance(f, EvidenceFact)]

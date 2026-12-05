@@ -103,12 +103,15 @@ def earliest_full_payment_date(fc: Forecast, amount: Decimal) -> date | None:
     return None
 
 
-def _unconverted_notes(series: list[Series]) -> list[str]:
-    """One review note per past row whose amount could not be converted and was not filled by evidence."""
+def _unconverted_notes(series: list[Series], request_date: date) -> list[str]:
+    """One review note per past row whose amount could not be converted and was not filled by evidence.
+    A row still to be paid (scheduled, including on request_date) is not past: it goes through the
+    unknown-amount path instead."""
     notes = []
     for s in series:
         for e in s.events:
-            if e.event_id in s.unconverted_event_ids and e.event_id not in s.home_amounts:
+            is_past = e.status == "settled" or e.cash_date < request_date
+            if is_past and e.event_id in s.unconverted_event_ids and e.event_id not in s.home_amounts:
                 notes.append(f"{e.event_id}: no exchange rate for {e.currency} on {e.cash_date}; past amount not used")
     return notes
 
@@ -121,7 +124,7 @@ def build_forecast(
     items, unknown = build_cash_items(events, profile.home_currency, request.request_date, rates)
     series = detect_series(events, request.request_date, profile.home_currency, rates)
     items, series, unknown, notes = apply_evidence(items, series, unknown, facts or [], request,
-                                                   profile.home_currency, rates)
-    notes = notes + _unconverted_notes(series)
+                                                   profile.home_currency, rates, {e.event_id: e for e in events})
+    notes = notes + _unconverted_notes(series, request.request_date)
     fc = Forecast(profile.current_available_balance, profile.minimum_balance_to_keep, request.request_date, items)
     return fc, series, unknown, notes

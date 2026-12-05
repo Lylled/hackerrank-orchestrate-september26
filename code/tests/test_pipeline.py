@@ -247,3 +247,37 @@ def test_eval_scoring_handles_a_fallback_row_for_an_invalid_request(tmp_path):
         writer.writerows(rows)
     results = eval_runner._evaluate(data, "requests.csv", expected, None, False, tmp_path / "run", "case")
     assert sorted(r["request_id"] for r in results) == ["request_b0", "request_bad"]
+
+
+def _eval_runner():
+    import importlib.util
+    from conftest import CODE_DIR as code
+    spec = importlib.util.spec_from_file_location("eval_runner", code / "evaluation" / "main.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_expected(path: Path, rows: list[dict]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_eval_accepts_the_projected_date_in_an_unconfirmed_series_fallback(tmp_path):
+    data = _copy_b0(tmp_path)
+    for line in EUR_ROWS:
+        _append(data / "financial_events.csv", line)
+    expected = tmp_path / "expected.csv"
+    _write_expected(expected, _rows(B0 / "expected_output.csv"))
+    results = _eval_runner()._evaluate(data, "requests.csv", expected, None, False, tmp_path / "run", "case")
+    assert "due 15 March 2026" in results[0]["got"]["decision_explanation"]
+    assert results[0]["scores"]["explanation_consistent"] is True
+
+
+def test_eval_context_survives_a_request_without_profile(tmp_path):
+    data = _copy_b0(tmp_path)
+    _append(data / "requests.csv", 'request_x,user_missing,2026-03-10,purchase,100,2026-04-10,false,"?"')
+    context = _eval_runner()._context(data, "requests.csv")
+    assert set(context) == {"request_b0", "request_x"}

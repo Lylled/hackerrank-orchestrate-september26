@@ -16,6 +16,7 @@ sys.path.insert(0, str(CODE_DIR))
 
 from buyorwait import config  # noqa: E402
 from buyorwait.data_loading import load_dataset  # noqa: E402
+from buyorwait.forecast import build_forecast  # noqa: E402
 from buyorwait.explanations import explanation_matches_fields  # noqa: E402
 from buyorwait.pipeline import new_run_dir, run  # noqa: E402
 from buyorwait.schemas import OutputRow  # noqa: E402
@@ -66,6 +67,19 @@ def score_row(got: dict, expected: dict, context: dict) -> dict:
     }
 
 
+def _unknown_amount_dates(ds, request, profile) -> set[date]:
+    """Dates the "could not be confirmed" fallback may cite, from a forecast built without evidence
+    and with the pipeline's date rule. A consistency check only: it cannot catch a wrong projection.
+    A request whose forecast cannot be built adds no dates (the eval never stops on one row)."""
+    if profile is None:
+        return set()
+    try:
+        _, _, unknowns, _ = build_forecast(profile, request, ds.events_by_user.get(request.user_id, []), ds.rates)
+    except Exception:
+        return set()
+    return {u.on if u.projected else u.conversion_date for u in unknowns}
+
+
 def _context(data_dir: Path, requests_file: str) -> dict[str, dict]:
     """Facts an explanation may cite besides the output columns: minimum, requested amount, deadline."""
     ds = load_dataset(data_dir, requests_file)
@@ -77,6 +91,7 @@ def _context(data_dir: Path, requests_file: str) -> dict[str, dict]:
         for e in ds.events_by_user.get(r.user_id, []):
             if e.amount is None:
                 dates.add(e.cash_date)  # due date of an unconfirmed bill
+        dates |= _unknown_amount_dates(ds, r, profile)
         out[r.request_id] = {"amounts": amounts, "dates": dates}
     return out
 

@@ -310,30 +310,27 @@ def is_unpriced(series: Series, request_date: date) -> bool:
 
 
 def project(series: Series, request_date: date, horizon_days: int, existing: list[CashItem]) -> list[CashItem]:
-    """Projected cash items; an unpriced series yields items only for dates with an amended amount."""
+    """Projected cash items. A series without a projected amount yields none; if that is because no
+    recent amount could be converted, `unpriced_occurrences` turns its dates into unknown amounts."""
     amount = projected_amount(series, request_date)
-    if amount is None and not is_unpriced(series, request_date):
+    if amount is None:
         return []
     sign = Decimal(1) if series.is_credit else Decimal(-1)
-    items = []
-    for on in _projection_dates(series, request_date, horizon_days, existing):
-        value = series.amount_on(on, amount)
-        if value is not None:
-            items.append(CashItem(on, sign * value, series.latest_event_id, "projected", series.category,
-                                  series.description, series.key))
-    return items
+    return [CashItem(on, sign * series.amount_on(on, amount), series.latest_event_id, "projected", series.category,
+                     series.description, series.key)
+            for on in _projection_dates(series, request_date, horizon_days, existing)]
 
 
 def unpriced_occurrences(series: Series, request_date: date, horizon_days: int,
                          existing: list[CashItem]) -> list[UnknownAmount]:
-    """Occurrences of an unpriced series become unknown amounts (never zero, never dropped), with the
-    same date filters as projected items."""
+    """Every occurrence of an unpriced series becomes an unknown amount (never zero, never dropped),
+    with the same date filters as projected items. Amendments never apply to such a series, because
+    they need a base amount (evidence_application._apply_to_series)."""
     if not is_unpriced(series, request_date):
         return []
     return [UnknownAmount(series.latest_event_id, "no_exchange_rate", on, series.description,
                           series.key[2], series.category, series.events[-1].currency, projected=True)
-            for on in _projection_dates(series, request_date, horizon_days, existing)
-            if series.amount_on(on, None) is None]
+            for on in _projection_dates(series, request_date, horizon_days, existing)]
 
 
 def project_all(series: list[Series], request_date: date, horizon_days: int, existing: list[CashItem]) -> list[CashItem]:

@@ -176,7 +176,8 @@ def _usd_rate(on: date, rate: str = "18") -> "ExchangeRate":
 def _run_with_rates(facts, events, rates):
     base_items, base_unknowns = build_cash_items(events, "ZAR", REQUEST.request_date, rates)
     series = detect_series(events, REQUEST.request_date, "ZAR", rates)
-    out, _, left, notes = apply_evidence(base_items, series, base_unknowns, facts, REQUEST, "ZAR", rates)
+    out, _, left, notes = apply_evidence(base_items, series, base_unknowns, facts, REQUEST, "ZAR", rates,
+                                         {e.event_id: e for e in events})
     return out, series, left, notes
 
 
@@ -275,3 +276,106 @@ def test_image_filled_row_is_not_reported_as_unused():
     _, _, unknowns, notes = _forecast(b0_events() + subs, [], facts=[(image("ev_blank"), image_fact("200"))])
     assert unknowns == []  # the ZAR image amount prices the series
     assert sorted(n.split(":")[0] for n in notes) == sorted(e.event_id for e in subs[:2])
+
+
+def test_future_scheduled_row_without_rate_gets_no_past_amount_note():
+    from factories import event
+    subs = _eur_subscription()
+    sched = event(date(2026, 3, 15), "10", status="scheduled", category="streaming", currency="EUR",
+                  description="Video streaming", event_id="ev_sched")
+    fc, series, unknowns, notes = _forecast(b0_events() + subs + [sched], _eur_rates(EUR_DAYS),
+                                            facts=[(image("ev_sched"), image_fact("200"))])
+    streaming = next(s for s in series if s.category == "streaming")
+    assert "ev_sched" in streaming.unconverted_event_ids  # the row is part of the detected series
+    assert unknowns == []
+    assert not any(n.startswith("ev_sched") for n in notes)
+
+
+def test_scheduled_row_due_on_request_date_gets_no_past_amount_note():
+    from buyorwait.forecast import build_forecast
+    from factories import b0_profile, event
+    request = b0_request(request_date=date(2026, 3, 15))
+    subs = _eur_subscription()
+    sched = event(request.request_date, "10", status="scheduled", category="streaming", currency="EUR",
+                  description="Video streaming", event_id="ev_today")
+    _, series, _, notes = build_forecast(b0_profile(), request, b0_events() + subs + [sched], _eur_rates(EUR_DAYS))
+    assert "ev_today" in next(s for s in series if s.category == "streaming").unconverted_event_ids
+    assert not any(n.startswith("ev_today") for n in notes)
+
+
+def _rates(ccy: str, rate: str, days):
+    from buyorwait.schemas import ExchangeRate
+    return [ExchangeRate(rate_date=d, from_currency=ccy, to_currency="ZAR", rate=Decimal(rate)) for d in days]
+
+
+def _projected(out, category, credit=False):
+    return {i.on: i.amount for i in out if i.category == category and (i.amount > 0) == credit and i.kind == "projected"}
+
+
+USD_DAYS = [date(2025, 12, 5), date(2026, 1, 5), date(2026, 2, 5)]
+
+
+def _usd_cloud():
+    from factories import monthly
+    return monthly(5, [(2025, 12), (2026, 1), (2026, 2)], "10", category="software", currency="USD",
+                   description="Cloud plan")
+
+
+def test_currency_less_series_amendment_uses_the_series_currency():
+    change = fact("amount_change", subject_category="software", new_amount=Decimal("12"),
+                  effective_date=date(2026, 3, 1))
+    out, _, _, _ = _run_with_rates([(msg(), change)], b0_events() + _usd_cloud(), _rates("USD", "18", USD_DAYS))
+    assert set(_projected(out, "software").values()) == {Decimal("-216")}
+
+
+def test_currency_less_item_change_uses_the_event_currency_at_settlement():
+    from factories import event
+    bill = event(date(2026, 3, 8), "50", status="pending", category="software", currency="USD",
+                 settlement=date(2026, 3, 20), event_id="ev_usd")
+    change = fact("amount_change", event_id="ev_usd", new_amount=Decimal("60"))
+    out, _, _, _ = _run_with_rates([(msg(related="ev_usd"), change)], b0_events() + [bill],
+                                   _rates("USD", "18", [date(2026, 3, 20)]))
+    assert [(i.on, i.amount) for i in out if i.event_id == "ev_usd"] == [(REQUEST.request_date, Decimal("-1080"))]
+
+
+def test_currency_less_income_total_across_currencies_takes_the_lowest_reading():
+    from factories import monthly
+    idr = monthly(5, [(2025, 12), (2026, 1), (2026, 2)], "9000000", direction="credit", category="salary",
+                  currency="IDR", description="Contract pay")
+    total = fact("amount_change", subject_category="salary", new_amount=Decimal("15000000"),
+                 effective_date=date(2026, 3, 1))
+    out, _, _, _ = _run_with_rates([(msg(), total)], b0_events() + idr, _rates("IDR", "0.001", USD_DAYS))
+    # read as IDR: 15,000 ZAR (lowest); read as ZAR it would be 15,000,000
+    assert _projected(out, "salary", credit=True) == {date(2026, 3, 25): Decimal("15000"),
+                                                     date(2026, 4, 25): Decimal("15000"),
+                                                     date(2026, 5, 25): Decimal("15000")}
+
+
+def test_currency_less_change_over_several_debit_currencies_takes_the_highest_reading():
+    from factories import monthly
+    local = monthly(12, [(2025, 12), (2026, 1), (2026, 2)], "100", category="software", description="Accounting app")
+    change = fact("amount_change", subject_category="software", new_amount=Decimal("120"),
+                  effective_date=date(2026, 3, 1))
+    out, _, _, _ = _run_with_rates([(msg(), change)], b0_events() + _usd_cloud() + local,
+                                   _rates("USD", "18", USD_DAYS))
+    assert set(_projected(out, "software").values()) == {Decimal("-2160")}
+
+
+def test_currency_less_new_expense_stays_in_home_currency():
+    new = fact("new_recurring_expense", subject_category="insurance", new_amount=Decimal("300"),
+               effective_date=date(2026, 3, 20))
+    out, _, _, _ = _run_with_rates([(msg(), new)], b0_events(), [])
+    assert {i.amount for i in out if i.category == "insurance"} == {Decimal("-300")}
+
+
+def test_currency_less_confirmed_income_uses_the_replaced_income_currency():
+    from factories import monthly
+    rent = [e for e in b0_events() if e.category == "rent"]
+    usd_pay = monthly(25, [(2025, 12), (2026, 1), (2026, 2)], "1000", direction="credit", category="salary",
+                      currency="USD", description="Remote salary")
+    confirmed = fact("new_income_confirmed", subject_category="salary", new_amount=Decimal("1100"),
+                     effective_date=date(2026, 3, 25))
+    days = [date(2025, 12, 25), date(2026, 1, 25), date(2026, 2, 25)]
+    out, _, _, _ = _run_with_rates([(msg(), confirmed)], rent + usd_pay, _rates("USD", "18", days))
+    assert {i.on: i.amount for i in out if i.amount > 0 and i.on == date(2026, 3, 25)} == {
+        date(2026, 3, 25): Decimal("19800")}

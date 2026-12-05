@@ -103,6 +103,10 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
      and not asking the user for money.
    - Images fill blank amounts, using the late amount when the payment date is after the printed
      due date. An image amount without a currency is taken in the event's currency.
+   - A message amount without a currency is read in the currency of the record it changes (the
+     named event, the series, the payment, or the income it confirms), at that record's
+     settlement date. If it could belong to records in different currencies, the safer reading
+     is used: the lowest for income, the highest for a debit.
    - Messages sent after `request_date` are ignored.
 5. **Forecast** (`forecast.py`): daily balances over 90 days (`request_date` to day 89),
    credits before debits within a day.
@@ -149,3 +153,5 @@ The full log, with measured results, is in `DECISIONS.md` at the repository root
   month counts as its number of payments. Long 28-day schedules count slightly short (24 payments
   every 28 days = 21.7 months) and can pass a limit that an average-month count would exceed.
 - Only one month-end merge is tried per group (the earliest-day and latest-day clusters).
+- A new income or a new recurring expense stated in a message without a currency, and not linked
+  to any record, is read in the home currency.
