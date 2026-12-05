@@ -14,7 +14,8 @@ pip install -r requirements.txt
 ```
 
   Dependencies: `anthropic` (Claude API SDK), `pydantic` (schemas and validation), `pytest` (tests).
-- Environment variable (see `.env.example`, also copied into `code/`). It is read from the environment only and never logged:
+- Environment variable (see `.env.example`, also copied into `code/`). It is read from the environment only and never logged;
+  the program does not load a `.env` file itself, so set the variable in your shell or environment:
   - `BUYORWAIT_ANTHROPIC_API_KEY`: Anthropic API key used for message and image extraction.
 
 ## Run
@@ -23,7 +24,8 @@ pip install -r requirements.txt
 python code/main.py
 ```
 
-This reads `dataset/` and writes `output.csv` in the repository root. Each run also creates
+This reads `dataset/` and writes `output.csv` in the repository root. A model run stops before
+writing anything if the API key is not set or the `anthropic` package is not installed. Each run also creates
 `runs/<timestamp>-run/` with:
 - `llm_calls.jsonl`: one line per model call (model, tokens, request without image data, response);
 - `review.csv`: rows and evidence that need a human look, each with its reason.
@@ -54,7 +56,7 @@ cd code && python -m pytest -q
 - `dev` / `heldout` split the 25 public samples; the held-out ids are in `evaluation/heldout_samples.txt`.
 - `edge` runs the synthetic cases in `code/tests/fixtures/`.
 - The runner scores every output field and checks that each amount and date in the explanation
-  appears in the row or the request. It prints the difference from the previous report of the same split.
+  appears in the row, the request, the profile's minimum balance or an unconfirmed item's due date. It prints the difference from the previous report of the same split.
 - `usage_report.py` writes `code/evaluation/usage_report.md` from a run's call log (a model with no known price, such as a refusal fallback, is listed with its tokens and "unknown" cost); `--output-run` checks that a later run wrote `output.csv` purely from that run's cached responses (0 API calls) and says so.
 
 ## Architecture
