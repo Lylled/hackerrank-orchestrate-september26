@@ -1,0 +1,2 @@
+request_id,amount_safe_to_pay,affordability_status,recommended_payment_method,payment_plan,earliest_date_for_full_payment,spending_changes_needed,decision_explanation
+request_b0,20000,affordable_later,wait,2026-03-25:25000,2026-03-25,none,"Wait until 25 March 2026, then pay ZAR 25,000 in full. Paying sooner would put the ZAR 10,000 minimum at risk."

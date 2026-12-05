@@ -1,0 +1,2 @@
+message_id,user_id,request_id,related_event_id,sent_at,source_type,message_text
+message_ec,user_b0,request_b0,,2026-03-05T09:00:00Z,bank,Your monthly account statement is ready to view in the app.

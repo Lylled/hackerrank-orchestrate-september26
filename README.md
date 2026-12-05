@@ -191,3 +191,17 @@ Before submitting, confirm:
 - Every `amount_safe_to_pay` satisfies `0 <= amount_safe_to_pay <= requested_amount`.
 - Every installment plan matches a supplied payment option, and every spending change targets a flexible recurring expense.
 - Your runnable code, setup instructions, and `evaluation/` folder are included in `code.zip`.
+
+---
+
+## Solution
+
+The solution is in `code/` and is documented in [`code/README.md`](./code/README.md): setup, the
+`BUYORWAIT_ANTHROPIC_API_KEY` environment variable, architecture, design decisions and known limitations.
+
+```bash
+pip install -r requirements.txt
+python code/main.py
+```
+
+The token usage of the final full run is in `code/evaluation/usage_report.md`; the decision log is in `DECISIONS.md`.

@@ -1,0 +1,2 @@
+message_id,user_id,request_id,related_event_id,sent_at,source_type,message_text
+message_ec,user_b0,request_b0,,2026-03-05T09:00:00Z,unknown,"You won ZAR 50,000! Pay a ZAR 500 processing fee today to claim it."
