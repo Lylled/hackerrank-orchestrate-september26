@@ -224,3 +224,36 @@ def test_bills_on_15th_and_28th_stay_two_series():
            + monthly(28, months, "500", category="utilities", description="Power"))
     keys = sorted(s.key for s in detect_series(evs, RD) if s.category == "utilities")
     assert keys == [("utilities", "@day15", "debit"), ("utilities", "@day28", "debit")]
+
+
+def _two_bills(cloud_ccy="ZAR"):
+    months = [(2025, 12), (2026, 1), (2026, 2)]
+    cloud = monthly(5, months, "180", category="software", description="Cloud plan", currency=cloud_ccy,
+                    flexibility="stoppable")
+    books = monthly(20, months, "100", category="software", description="Accounting app", flexibility="stoppable")
+    return cloud, books
+
+
+def test_two_regular_bills_about_15_days_apart_are_two_series():
+    cloud, books = _two_bills()
+    series = {s.key: s for s in detect_series(cloud + books, RD) if s.category == "software"}
+    assert set(series) == {("software", "Cloud plan", "debit"), ("software", "Accounting app", "debit")}
+    assert series[("software", "Cloud plan", "debit")].latest_event_id == cloud[-1].event_id
+    assert series[("software", "Accounting app", "debit")].latest_event_id == books[-1].event_id
+    got = sorted((d, a) for d, a in _proj(cloud + books) if d <= date(2026, 3, 31))
+    assert got == [(date(2026, 3, 20), Decimal("-100"))]  # 5 March is before RD; next cloud on 5 April
+
+
+def test_split_bills_keep_their_own_currency():
+    cloud, books = _two_bills(cloud_ccy="USD")
+    currencies = {s.description: s.events[-1].currency for s in detect_series(cloud + books, RD)
+                  if s.category == "software"}
+    assert currencies == {"Cloud plan": "USD", "Accounting app": "ZAR"}
+
+
+def test_weekly_groceries_with_rotating_merchants_stay_one_series():
+    shops = ["Corner shop", "Market", "Supermarket", "Corner shop", "Deli", "Market"]
+    evs = [event(date(2026, 2, 3) + timedelta(days=7 * k), "400", category="groceries", description=shop)
+           for k, shop in enumerate(shops)]
+    series = [s for s in detect_series(evs, RD) if s.category == "groceries"]
+    assert [(s.key, s.cadence) for s in series] == [(("groceries", "", "debit"), 7)]

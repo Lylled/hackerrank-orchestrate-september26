@@ -145,3 +145,9 @@
   - D5: added the "15th and 28th stay two series" test.
 - Result: tests 154 -> 165 passed. Compared with the Step 0 baselines per request (0 live API calls): dev and edge unchanged with and without the model; full dataset unchanged since 09697ea (still only request_145, 241, 256 differ from Step 0). Every cached message fact with an amount states its currency, so D3 changes no dataset row; it is covered by unit tests only.
 - Observation (not changed): a category with two bills on days about 15 apart can be detected as one fixed-gap series mixing their descriptions and currencies; the series then uses its latest event's currency for D3 and D7.
+
+## 2026-12-05 — Two bills in one category are not merged into one fixed-gap series (owner chose B)
+- Problem: two monthly bills in one category about 15 days apart formed one 15-day series at category level. It used one amount and one currency for both, and a `stop:`/`reduce_to:` action named one bill but changed both in the forecast (the plan looked safer than the action).
+- What: when a category-level fixed-gap series splits by description into 2+ groups that are each regular on their own, the per-description series are used (`recurrence._regular_descriptions`). Otherwise the category series stays (groceries at changing shops; a bill with fewer than 3 occurrences).
+- Options measured over every request's history (684 category-level fixed-gap groups): A monthly clusters before fixed gaps would change 97 groups (10-day grocery habits; rejected, undoes 3b); B (chosen) changes 0; C currency in the grouping key changes 0 but leaves the same-currency mismatch and could stop reserving a category paid irregularly in two currencies.
+- Result: tests 165 -> 169 (two bills split, stop touches one bill, per-bill currency, rotating-merchant groceries stay one series). Dev, edge and full runs, with and without the model (0 live calls), unchanged versus e4752f1.

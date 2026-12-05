@@ -85,6 +85,9 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
      the median); salary uses the lowest.
    - Only salary is projected as future income, and only when it is steady: if 3 or more recent
      payments differ by more than 25% (gig payouts, commission), the series is not projected.
+   - Several bills in one category that each recur on their own (e.g. one on the 5th, one on the
+     20th) stay separate series, even though together they show a steady gap; a category whose
+     descriptions are not regular on their own (groceries at changing shops) stays one series.
    - A monthly bill paid on the 1st one month and the 30th or 31st another is one series, when the
      two day groups overlap in time and still give one payment per month.
    - A past amount with no exchange rate is not used, and a review note names it. If no recent

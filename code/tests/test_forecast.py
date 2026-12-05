@@ -82,3 +82,14 @@ def test_series_detection_used_by_forecast():
     assert {s.category for s in series} == {"rent", "salary"}
     assert detect_series(b0_events(), RD)
     assert build_cash_items(b0_events(), "ZAR", RD, []) == ([], [])
+
+
+def test_stopping_one_of_two_bills_removes_only_that_bill():
+    months = [(2025, 12), (2026, 1), (2026, 2)]
+    cloud = monthly(5, months, "180", category="software", description="Cloud plan", flexibility="stoppable")
+    books = monthly(20, months, "100", category="software", description="Accounting app", flexibility="stoppable")
+    fc, series, _ = _b0(cloud + books)
+    cloud_series = next(s for s in series if s.description == "Cloud plan")
+    stop = [SpendingChange("stop", cloud_series, None)]
+    # three cloud debits (5 Apr, 5 May, 5 Jun) are removed; the three accounting debits stay
+    assert daily_balances(fc, [], stop)[-1][1] - daily_balances(fc, [])[-1][1] == Decimal("540")

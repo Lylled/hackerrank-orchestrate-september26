@@ -5,7 +5,8 @@ event_date (the due date; a late settlement does not change the schedule):
 1. per (category, direction): spending in one category often has varying merchant names,
    so a weekly grocery habit only shows as regular at category level;
 2. per (category, description, direction) for groups whose category as a whole is not
-   regular (e.g. a payroll series next to a one-off arrears payment).
+   regular (e.g. a payroll series next to a one-off arrears payment), or whose category-level
+   fixed gap only comes from several bills that are each regular on their own.
 """
 from calendar import monthrange
 from collections import defaultdict
@@ -160,6 +161,27 @@ def _make_series(key: tuple[str, str, str], events: list[Event], cadence: Cadenc
                   latest.minimum_allowed_amount)
 
 
+def _regular_descriptions(events: list[Event], key: tuple[str, str, str], request_date: date) -> list[Series] | None:
+    """Two bills in one category about two weeks apart (e.g. one on the 5th, one on the 20th) also
+    show a fixed gap at category level. When the category's events split by description into two
+    or more groups that are each regular on their own, those are the real series: each keeps its
+    own amount, currency and latest event (so a stop/reduce action changes only that bill).
+    Returns None when the split does not hold (e.g. groceries with many irregular merchant names)."""
+    category, _, direction = key
+    by_description: dict[str, list[Event]] = defaultdict(list)
+    for e in events:
+        by_description[e.description].append(e)
+    if len(by_description) < 2:
+        return None
+    found: list[Series] = []
+    for description, group in by_description.items():
+        series = _detect_group(group, (category, description, direction), request_date)
+        if series is None:
+            return None
+        found.extend(series)
+    return found
+
+
 def _detect_group(events: list[Event], key: tuple[str, str, str], request_date: date) -> list[Series] | None:
     """Series for one group, or None when the group is not regular. A monthly group with several
     day-of-month clusters (e.g. two pay days) gives one series per cluster that is still active."""
@@ -169,6 +191,9 @@ def _detect_group(events: list[Event], key: tuple[str, str, str], request_date: 
         return None
     cadence = _fixed_gap_cadence([e.event_date for e in events])
     if cadence:
+        separate = _regular_descriptions(events, key, request_date) if not description else None
+        if separate is not None:
+            return separate
         return [_make_series(key, events, cadence)] if _is_active(events[-1].event_date, cadence, request_date) else []
     clusters = _monthly_clusters(events, min_count)
     if clusters is None:
