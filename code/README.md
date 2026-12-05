@@ -112,6 +112,10 @@ Every request follows the same path, in `buyorwait/pipeline.py`:
      that record's currency. If it could belong to records in different currencies, the safer reading
      is used: the lowest for income, the highest for a debit.
    - Messages sent after `request_date` are ignored.
+   - Only salary counts as confirmed income; any other confirmed or approved payment (e.g. a client
+     invoice awaiting settlement) is not counted until it settles, whatever confidence the model gave.
+   - "Income ended; the remaining salary is X" is handled as the category total whether the model
+     labels it an ended income or an amount change.
 5. **Forecast** (`forecast.py`): daily balances over 90 days (`request_date` to day 89),
    credits before debits within a day.
    - `amount_safe_to_pay` is the lowest headroom above the minimum, floored to the cent and capped
@@ -159,3 +163,8 @@ The full log, with measured results, is in `DECISIONS.md` at the repository root
 - Only one month-end merge is tried per group (the earliest-day and latest-day clusters).
 - A new income or a new recurring expense stated in a message without a currency, and not linked
   to any record, is read in the home currency.
+- Model flags (confidence, unverified claim, the change type) can differ between runs for messages
+  built from the same template. Code rules remove the variance where the spec has a rule (invoices,
+  remaining salary); when the model misses the remaining amount, the ended income stops all
+  projected salary of that category (the stricter reading). The final output comes from one
+  recorded run.

@@ -419,13 +419,14 @@ def test_currency_less_amendment_on_one_split_bill_uses_that_bills_currency():
 
 def test_confirmed_income_linked_to_an_event_uses_its_currency_when_nothing_matches():
     from factories import event
-    bonus_row = event(date(2026, 2, 15), "500", direction="credit", status="settled", category="consulting",
-                      currency="USD", event_id="ev_consult")
-    confirmed = fact("new_income_confirmed", event_id="ev_consult", subject_category="consulting",
+    # only salary counts as confirmed income; this one is linked to a one-off USD pay row
+    pay_row = event(date(2026, 2, 15), "500", direction="credit", status="settled", category="salary",
+                    currency="USD", description="Contract pay", event_id="ev_contract")
+    confirmed = fact("new_income_confirmed", event_id="ev_contract", subject_category="salary",
                      new_amount=Decimal("600"), effective_date=date(2026, 4, 15))
-    out, _, _, _ = _run_with_rates([(msg(), confirmed)], b0_events() + [bonus_row],
+    out, _, _, _ = _run_with_rates([(msg(), confirmed)], b0_events() + [pay_row],
                                    _rates("USD", "18", [date(2026, 2, 15)]))
-    assert [(i.on, i.amount) for i in out if i.category == "consulting"] == [(date(2026, 4, 15), Decimal("10800"))]
+    assert [(i.on, i.amount) for i in out if i.kind == "evidence"] == [(date(2026, 4, 15), Decimal("10800"))]
 
 
 def test_named_one_off_in_another_currency_takes_the_safer_income_reading():
@@ -447,3 +448,27 @@ def test_overdue_scheduled_row_without_rate_gets_no_past_amount_note():
     _, _, unknowns, notes = _forecast(b0_events() + subs + [overdue], _eur_rates(EUR_DAYS))
     assert ("ev_overdue", REQUEST.request_date) in [(u.event_id, u.on) for u in unknowns]
     assert not any(n.startswith("ev_overdue") for n in notes)
+
+
+def test_approved_invoice_awaiting_settlement_is_not_counted():
+    # spec: pending credits and commissions do not count until they settle; only salary is confirmed income
+    invoice = fact("new_income_confirmed", new_amount=Decimal("15200"), effective_date=date(2026, 3, 20))
+    out, _, notes = _run([(msg(), invoice)])
+    assert not any(i.kind == "evidence" for i in out)
+    assert any("not counted until it settles" in n for n in notes)
+
+
+def test_confirmed_salary_is_still_counted():
+    confirmed = fact("new_income_confirmed", subject_category="salary", new_amount=Decimal("12500"),
+                     effective_date=date(2026, 3, 25))
+    out, _, _ = _run([(msg(), confirmed)])
+    assert _amounts(out, "salary")[date(2026, 3, 25)] == Decimal("12500")
+
+
+def test_income_ended_with_a_remaining_amount_is_the_category_total():
+    from factories import monthly
+    second = monthly(5, [(2025, 12), (2026, 1), (2026, 2), (2026, 3)], "3000", direction="credit",
+                     category="salary", description="Second job")
+    remaining = fact("income_ended", subject_category="salary", new_amount=Decimal("12000"), confidence="low")
+    out, _, _ = _run([(msg(), remaining)], events=b0_events() + second)
+    assert _amounts(out, "salary") == {date(2026, 3, 25): 12000, date(2026, 4, 25): 12000, date(2026, 5, 25): 12000}

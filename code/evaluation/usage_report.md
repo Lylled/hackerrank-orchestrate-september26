@@ -5,6 +5,7 @@
 - The model only extracts facts from messages and images; every decision is computed in code.
   Requests without messages or images need no model call.
 - Output tokens include the model's thinking tokens (billed as output).
+- `output.csv` was written by run `20261205T133918291770Z-run` with the final code from this run's cached model responses: 209 cache hits, 0 API calls, the same responses.
 
 ## Per model
 

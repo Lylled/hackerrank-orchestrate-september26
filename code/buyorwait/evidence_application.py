@@ -13,7 +13,7 @@ from decimal import Decimal
 from buyorwait import config
 from buyorwait.cash_state import CashItem, UnknownAmount
 from buyorwait.money import convert, round_cents
-from buyorwait.recurrence import Series, add_months, project_all, projected_amount, unpriced_all
+from buyorwait.recurrence import SALARY_CATEGORY, Series, add_months, project_all, projected_amount, unpriced_all
 from buyorwait.schemas import Event, EvidenceFact, ExchangeRate, ImageFact, ImageRef, Message, Request
 
 Fact = tuple[Message | ImageRef, EvidenceFact | ImageFact]
@@ -251,6 +251,12 @@ def _move_next_credit(source: str, fact: EvidenceFact, items: list[CashItem], ct
 
 
 def _add_confirmed_income(source: str, fact: EvidenceFact, items: list[CashItem], ctx: _Context) -> list[CashItem]:
+    """Only salary counts as confirmed income (spec: count confirmed salary on its settlement date).
+    Any other confirmed or approved payment, e.g. a client invoice awaiting settlement, is a credit
+    that has not settled yet and is not counted, whatever confidence the model gave it."""
+    if (fact.subject_category or "").casefold() != SALARY_CATEGORY:
+        ctx.note(f"{source}: {fact.change_type} is not salary; not counted until it settles")
+        return items
     on = fact.effective_date
     if not ctx.request.request_date <= on <= ctx.horizon_end or not ctx.permitted(fact, source, more_money=True):
         return items
@@ -281,6 +287,15 @@ def _new_expense_items(source: str, fact: EvidenceFact, ctx: _Context) -> list[C
     return out
 
 
+def _normalized(fact: EvidenceFact) -> EvidenceFact:
+    """"Income ended; the remaining salary is X" is read by the model either as income_ended or as an
+    amount_change. With a stated remaining amount it is always handled as an amount change (the
+    category total), so the same message gets the same treatment whichever label the model picks."""
+    if fact.change_type == "income_ended" and fact.new_amount is not None:
+        return fact.model_copy(update={"change_type": "amount_change"})
+    return fact
+
+
 def apply_evidence(items: list[CashItem], series: list[Series], unknowns: list[UnknownAmount], facts: list[Fact],
                    request: Request, home_ccy: str, rates: list[ExchangeRate], events: dict[str, Event]
                    ) -> tuple[list[CashItem], list[Series], list[UnknownAmount], list[str]]:
@@ -290,7 +305,7 @@ def apply_evidence(items: list[CashItem], series: list[Series], unknowns: list[U
     ctx = _Context(request, home_ccy, rates, events)
     known = sorted((f for f in facts if _known_by(f[0], request)), key=lambda f: (_timestamp(f[0]), _source_id(f[0])))
     images = [(s, f) for s, f in known if isinstance(f, ImageFact)]
-    messages = [(s, f) for s, f in known if isinstance(f, EvidenceFact)]
+    messages = [(s, _normalized(f)) for s, f in known if isinstance(f, EvidenceFact)]
     items = list(items)
     remaining = _apply_images(images, unknowns, series, items, ctx)
     for source, fact in messages:

@@ -154,6 +154,12 @@ def run(data_dir: Path, output: Path, requests_file: str = "requests.csv", use_m
     if use_model and not os.environ.get(config.API_KEY_ENV):
         # Fail loudly: without the key every message and image would silently be dropped.
         raise RuntimeError(f"{config.API_KEY_ENV} is not set; set it or run with --no-model")
+    if use_model:
+        try:  # the same silent failure as a missing key: every extraction would fail and be dropped
+            import anthropic  # noqa: F401
+        except ImportError as error:
+            raise RuntimeError("the anthropic package is not installed; run pip install -r requirements.txt "
+                               "or run with --no-model") from error
     ds = load_dataset(data_dir, requests_file)
     run_dir = run_dir or new_run_dir()
     review = [ReviewEntry(None, f"{b.file}:{b.line}", f"invalid_input_row:{b.reason}") for b in ds.bad_rows]

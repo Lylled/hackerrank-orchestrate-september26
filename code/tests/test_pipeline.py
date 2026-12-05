@@ -292,3 +292,15 @@ def test_overdue_scheduled_bill_without_rate_takes_fallback_citing_its_due_date(
     row = _rows(out)[0]
     assert row["recommended_payment_method"] == "not_recommended"
     assert "software licence due 5 March 2026" in row["decision_explanation"]
+
+
+def test_model_run_without_the_sdk_fails_before_writing(tmp_path, monkeypatch):
+    import sys
+    import pytest
+    from buyorwait import config
+    monkeypatch.setenv(config.API_KEY_ENV, "test-placeholder")
+    monkeypatch.setitem(sys.modules, "anthropic", None)  # makes `import anthropic` fail
+    out = tmp_path / "output.csv"
+    with pytest.raises(RuntimeError, match="anthropic"):
+        run(B0, out, use_model=True, run_dir=tmp_path / "run")
+    assert not out.exists()
