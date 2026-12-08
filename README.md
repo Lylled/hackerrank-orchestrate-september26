@@ -5,7 +5,13 @@ requests. It decides whether each user should pay in full, pay partially, use in
 or not proceed. Claude reads messages and receipt images and returns structured facts.
 Deterministic Python makes every money decision.
 
-This was an old hackathon challenge that I used as practice. I got 65,1/100 score which would have placed me 167th out of 3,620 participants who participated. That placement would have gotten me to the top 5%.
+This repository contains my solution to a past HackerRank Orchestrate hackathon challenge, which I completed afterwards as practice. My submission scored 65.1/100, which would have placed 167th out of 3,620 participants (top 5%). The participant count includes only those who submitted every part of the challenge.
+
+The evaluation was based on:
+- The code
+- Test results
+- The chat transcript with the AI agent
+- A technical interview with an AI interviewer
 
 ## The challenge
 
