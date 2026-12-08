@@ -5,6 +5,8 @@ requests. It decides whether each user should pay in full, pay partially, use in
 or not proceed. Claude reads messages and receipt images and returns structured facts.
 Deterministic Python makes every money decision.
 
+This was an old hackathon challenge that I used as practice. I got 65,1/100 score which would have placed me 167th out of 3,620 participants who participated. That placement would have gotten me to the top 5%.
+
 ## The challenge
 
 [HackerRank Orchestrate](https://www.hackerrank.com/contests/hackerrank-orchestrate-september26/challenges/buy-or-wait)
