@@ -5,7 +5,7 @@ requests. It decides whether each user should pay in full, pay partially, use in
 or not proceed. Claude reads messages and receipt images and returns structured facts.
 Deterministic Python makes every money decision.
 
-This repository contains my solution to a past HackerRank Orchestrate hackathon challenge, which I completed afterwards as practice. My submission scored 65.1/100, which would have placed 167th out of 3,620 participants (top 5%). The participant count includes only those who submitted every part of the challenge.
+This repository contains my solution to a past HackerRank Orchestrate hackathon challenge, which I completed afterwards as practice. *My submission scored 65.1/100, which would have placed 167th out of 3,620 participants (top 5%)*. The participant count includes only those who submitted every part of the challenge.
 
 The evaluation was based on:
 - The code
